@@ -1,56 +1,90 @@
-# Welcome to your Expo app 👋
+# 🏎️ Aventuras sobre ruedas | Mobile
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+![React Native](https://img.shields.io/badge/React_Native-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![Expo](https://img.shields.io/badge/Expo-000020?style=for-the-badge&logo=expo&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-000000?style=for-the-badge&logo=three.js&logoColor=white)
+![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 
-## Get started
+## 📖 Descripción
 
-1. Install dependencies
+**Aventuras sobre ruedas** es una aplicación móvil interactiva que combina la personalización de vehículos, la visualización de modelos tridimensionales y un videojuego de conducción en una misma experiencia.
 
-   ```bash
-   npm install
-   ```
+El proyecto nace como una adaptación móvil de la experiencia web Aventuras sobre ruedas, aprovechando las capacidades de los dispositivos móviles para ofrecer una interacción más inmersiva mediante controles táctiles, gráficos 3D, animaciones, sonido y vibración.
 
-2. Start the app
+## ✨ Funcionalidades
 
-   ```bash
-   npx expo start
-   ```
+- **Garaje interactivo:** visualización de un vehículo deportivo en 3D dentro de un entorno industrial.
+- **Taller de personalización:** modificación de la apariencia del vehículo en tiempo real.
+- **Videojuego 3D:** recorrido infinito por un paisaje montañoso, con obstáculos, monedas y dificultad progresiva.
+- **Controles táctiles:** desplazamiento entre carriles mediante gestos horizontales.
+- **Récord personal:** almacenamiento local de la mejor distancia recorrida y las monedas obtenidas durante esa partida.
+- **Funcionamiento offline:** ejecución de la aplicación instalada en Android sin depender de una conexión a internet.
 
-In the output, you'll find options to open the app in a
+## 🛠️ Tecnologías utilizadas
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+| Tecnología | Propósito |
+| --- | --- |
+| React Native | Desarrollo de interfaces y funcionalidades móviles. |
+| Expo | Entorno de desarrollo y acceso a capacidades nativas. |
+| TypeScript | Tipado estático y mantenimiento del código. |
+| Expo Router | Navegación entre las pantallas de la aplicación. |
+| Three.js | Creación y renderizado de entornos tridimensionales. |
+| React Three Fiber | Integración declarativa de escenas 3D con React. |
+| Expo GL | Renderizado gráfico mediante un contexto OpenGL. |
+| React Native Reanimated | Animaciones fluidas y transiciones. |
+| React Native Gesture Handler | Gestión de gestos y controles táctiles. |
+| Expo Audio | Reproducción de efectos de sonido. |
+| AsyncStorage | Persistencia local del récord personal. |
+| EAS Build | Compilación y distribución de la aplicación Android. |
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+## 📂 Estructura del proyecto
 
-## Get a fresh project
+- **`src/app/`** — Pantallas, rutas y configuración de navegación.
+- **`src/features/`** — Funcionalidades principales del garaje, taller y videojuego.
+- **`src/scenes/`** — Configuración y recursos relacionados con las escenas 3D.
+- **`src/vehicles/`** — Apariencia y personalización de los vehículos.
+- **`assets/`** — Modelos GLB, imágenes, sonidos y recursos gráficos.
+- **`plugins/`** — Plugins personalizados de configuración nativa.
+- **`.agents/`** — Skills utilizadas durante el desarrollo asistido por inteligencia artificial.
+- **`docs/`** — Documentación técnica y análisis de optimización.
 
-When you're ready, run:
+## 🚀 Clonar y ejecutar el proyecto
+
+### Requisitos
+
+- Node.js
+- npm
+- Expo Go para realizar pruebas durante el desarrollo.
+
+### Clonar el repositorio
 
 ```bash
-npm run reset-project
+git clone https://github.com/Juan17-santa/Aventura-sobre-ruedas-Mobile.git
+
+cd aventura-sobre-ruedas-mobile
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+### Instalar dependencias
 
-### Other setup steps
+```bash
+npm install
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+### Iniciar el proyecto
 
-## Learn more
+```bash
+npx expo start --go
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+Escanea el código QR generado desde Expo Go para ejecutar la aplicación en un dispositivo compatible.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## 📱 Compilación para Android
 
-## Join the community
+Para generar un archivo APK instalable mediante EAS Build, primero asegúrate de tener una cuenta en [Expo](https://expo.dev/), haber iniciado sesión y tener el proyecto vinculado a EAS. Luego, ejecuta el siguiente comando:
 
-Join our community of developers creating universal apps.
+```bash
+npx eas-cli@latest build --platform android --profile preview
+```
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+La aplicación compilada puede instalarse directamente en un dispositivo Android, sin necesidad de utilizar Expo Go ni mantener activo el servidor de desarrollo.
