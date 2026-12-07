@@ -41,3 +41,15 @@ example
 # generated native folders
 /ios
 /android
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+*.apk
+*.aab
+
+# EAS credentials
+credentials.json

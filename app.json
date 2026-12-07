@@ -34,7 +34,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
-      ]
+      ],
+      "./plugins/with-expo-gl-r8.cjs"
     ],
     "extra": {
       "eas": {
