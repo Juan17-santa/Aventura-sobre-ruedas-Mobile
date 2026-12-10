@@ -9,7 +9,6 @@ import Animated, {
     useSharedValue,
 } from 'react-native-reanimated';
 import {
-    addCoins,
     purchaseItem,
     useEconomy,
 } from '@/features/economy/economy-store';
@@ -313,29 +312,6 @@ export default function ShopScreen() {
                     contentContainerStyle={styles.content}
                     showsVerticalScrollIndicator={false}
                 >
-                    {/* BOTÓN TEMPORAL DE DESARROLLO */}
-                    {/* BOTÓN TEMPORAL DE DESARROLLO */}
-                    {/* BOTÓN TEMPORAL DE DESARROLLO */}
-                    {/* BOTÓN TEMPORAL DE DESARROLLO */}
-                    {/* BOTÓN TEMPORAL DE DESARROLLO */}
-                    {__DEV__ && (
-                        <Pressable
-                            style={styles.purchaseButton}
-                            onPress={() => {
-                                void addCoins(1000).catch(() => {
-                                    Alert.alert(
-                                        'Error',
-                                        'No se pudieron agregar las monedas.',
-                                    );
-                                });
-                            }}
-                        >
-                            <Text style={styles.purchaseLabel}>
-                                DEV: Agregar 1.000 monedas
-                            </Text>
-                        </Pressable>
-                    )}
-
                     <Text style={styles.subtitle}>
                         Desbloquea nuevos compañeros para tus aventuras.
                     </Text>
