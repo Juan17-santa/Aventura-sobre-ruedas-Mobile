@@ -28,12 +28,7 @@ const categoryRoutes: Record<ShopCategory, Href> = {
     vehicles: '/(tabs)/shop/vehicles',
     'body-colors': '/(tabs)/shop/body-colors',
     'paint-finishes': '/(tabs)/shop/paint-finishes',
-    rims: '/(tabs)/shop/rims',
     'rim-colors': '/(tabs)/shop/rim-colors',
-    'window-tints': '/(tabs)/shop/window-tints',
-    decals: '/(tabs)/shop/decals',
-    lights: '/(tabs)/shop/lights',
-    accessories: '/(tabs)/shop/accessories',
 };
 
 function CategoryCard({
