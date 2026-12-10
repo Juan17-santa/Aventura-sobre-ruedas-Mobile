@@ -2,6 +2,7 @@
   "expo": {
     "name": "Aventuras sobre ruedas",
     "slug": "aventura-sobre-ruedas",
+    "scheme": "aventurassobreruedas",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",

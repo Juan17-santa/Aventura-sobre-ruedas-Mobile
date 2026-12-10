@@ -13,8 +13,10 @@ import { GarageFraming, VehicleCanvas, VehicleInstance, type FrameTiming } from 
 import { VehicleTransition } from '@/scenes/vehicle-transition.native';
 import { prepareVehicle, useVehicle, vehicleStageLabels } from '@/scenes/vehicle-session.native';
 import { useVehicleConfiguration } from '@/vehicles/configuration-store';
+import { useGarageLoading } from './garage-loading-context';
 
 import { PersonalRecordModal } from './personal-record-modal.native';
+import { vehicleCatalog } from '@/vehicles/vehicle-catalog';
 
 const workshop: number = require('@/assets/images/industrial-garage.jpg');
 const vehicleRotation = -0.45;
@@ -74,9 +76,16 @@ function LoadingCover({ message, retry }: { message: string; retry?: () => void 
 }
 
 export default function GarageEntry() {
-  const state = useVehicle();
   const saved = useVehicleConfiguration();
   const focused = useIsFocused();
+
+  const vehicleId = saved.equippedVehicleId;
+  const definition = vehicleCatalog[vehicleId];
+
+  const state = useVehicle(
+    focused && saved.ready,
+    vehicleId,
+  );
   const { height } = useWindowDimensions();
   const stageHeight = Math.max(228, Math.min(410, height * 0.46));
   const [frame, setFrame] = useState<FrameTiming>();
@@ -86,10 +95,21 @@ export default function GarageEntry() {
   const [hasPresented, setHasPresented] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
 
+  const { setGarageReady } = useGarageLoading();
+
+  useEffect(() => {
+    setFrame(undefined);
+    setSceneFailed(false);
+    setSceneAttempt((attempt) => attempt + 1);
+  }, [vehicleId]);
+
   useFocusEffect(useCallback(() => () => setFrame(undefined), []));
   useEffect(() => {
-    if (frame && backgroundReady) setHasPresented(true);
-  }, [frame, backgroundReady]);
+    if (frame && backgroundReady) {
+      setHasPresented(true);
+      setGarageReady(true);
+    }
+  }, [frame, backgroundReady, setGarageReady]);
 
   const onFrame = (timing: FrameTiming) => {
     setFrame(timing);
@@ -107,7 +127,7 @@ export default function GarageEntry() {
       setFrame(undefined);
       setSceneAttempt((attempt) => attempt + 1);
     } else {
-      prepareVehicle();
+      prepareVehicle(vehicleId);
     }
   } : undefined;
 
@@ -122,7 +142,10 @@ export default function GarageEntry() {
         onLoadEnd={() => setBackgroundReady(true)}
       />
       <View pointerEvents="none" style={styles.scrim} />
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView
+        style={styles.safe}
+        edges={['top', 'left', 'right']}
+      >
         <ScrollView
           contentContainerStyle={styles.menu}
           importantForAccessibility={covered || recordsOpen ? 'no-hide-descendants' : 'auto'}
@@ -137,7 +160,11 @@ export default function GarageEntry() {
             <View style={[styles.stage, { height: stageHeight }]} pointerEvents="none">
               {focused && vehicle && saved.ready && (
                 <View style={StyleSheet.absoluteFill}>
-                  <SceneBoundary key={sceneAttempt} onError={() => setSceneFailed(true)} fallback={null}>
+                  <SceneBoundary
+                    key={`${vehicleId}-${sceneAttempt}`}
+                    onError={() => setSceneFailed(true)}
+                    fallback={null}
+                  >
                     <VehicleCanvas onReady={onFrame}>
                       <GarageFraming vehicle={vehicle} rotation={vehicleRotation} />
                       <VehicleInstance vehicle={vehicle} configuration={saved.configuration} rotation={vehicleRotation} shadow />
@@ -155,10 +182,30 @@ export default function GarageEntry() {
             </View>
           </View>
           <View style={styles.controls}>
-            <Text style={styles.carName}>Deportivo</Text>
-            <MenuButton icon={{ ios: 'play.fill', android: 'play_arrow' }} label="Iniciar aventura" primary onPress={() => router.push('/aventura')} />
+            <Text style={styles.carName}>{definition.name}</Text>
+            <MenuButton
+              icon={{
+                ios: 'play.fill',
+                android: 'play_arrow',
+              }}
+              label="Iniciar aventura"
+              primary
+              onPress={() => {
+                if (
+                  vehicle &&
+                  frame &&
+                  !error
+                ) {
+                  router.push('/adventure');
+                }
+              }}
+            />
             <View style={styles.actions}>
-              <View style={styles.action}><MenuButton icon={{ ios: 'wrench.fill', android: 'build' }} label="Personalizar" onPress={() => router.push('/taller')} /></View>
+              <View style={styles.action}><MenuButton
+                icon={{ ios: 'wrench.fill', android: 'build' }}
+                label="Personalizar"
+                onPress={() => router.push('/vehicles')}
+              /></View>
               <View style={styles.action}><MenuButton icon={{ ios: 'trophy.fill', android: 'emoji_events' }} label="Récords" onPress={() => setRecordsOpen(true)} /></View>
             </View>
           </View>

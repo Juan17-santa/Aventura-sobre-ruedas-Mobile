@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router, useNavigation } from 'expo-router';
+import { router, useNavigation, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 import { SymbolView } from 'expo-symbols';
@@ -16,7 +16,13 @@ import { GarageFraming, VehicleCanvas, VehicleInstance } from '@/scenes/vehicle-
 import { VehicleTransition } from '@/scenes/vehicle-transition.native';
 import { prepareVehicle, useVehicle, type Vehicle, vehicleStageLabels } from '@/scenes/vehicle-session.native';
 import { originalConfiguration, paints, rims, type VehicleConfiguration } from '@/vehicles/configuration';
-import { saveVehicleConfiguration, useVehicleConfiguration } from '@/vehicles/configuration-store';
+import { saveAndEquipVehicle, useVehicleConfiguration } from '@/vehicles/configuration-store';
+
+import {
+  vehicleCatalog,
+  type VehicleId,
+} from '@/vehicles/vehicle-catalog';
+import { useEconomy } from '@/features/economy/economy-store';
 
 const backdrop: number = require('@/assets/images/industrial-garage.jpg');
 const initialYaw = -0.45;
@@ -109,7 +115,7 @@ function WorkshopVehicle({ vehicle, configuration }: {
         style={styles.viewport}
         accessible={ready}
         accessibilityRole="adjustable"
-        accessibilityLabel="Orientación del Deportivo"
+        accessibilityLabel={`Orientación del ${vehicleCatalog[vehicle.id].name}`}
         accessibilityActions={[
           { name: 'decrement', label: 'Girar a la izquierda' },
           { name: 'increment', label: 'Girar a la derecha' },
@@ -131,10 +137,18 @@ function WorkshopVehicle({ vehicle, configuration }: {
   );
 }
 
-function Workshop({ saved }: { saved: VehicleConfiguration }) {
+function Workshop({
+  saved,
+  vehicleId,
+}: {
+  saved: VehicleConfiguration;
+  vehicleId: VehicleId;
+}) {
   const navigation = useNavigation();
   const focused = useIsFocused();
-  const vehicle = useVehicle();
+
+  const definition = vehicleCatalog[vehicleId];
+  const vehicle = useVehicle(focused, vehicleId);
   const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const [category, setCategory] = useState<(typeof categories)[number]['key']>('paint');
@@ -146,13 +160,21 @@ function Workshop({ saved }: { saved: VehicleConfiguration }) {
   const minViewportHeight = Math.max(215, Math.min(345, height * 0.38));
 
   async function save() {
-    if (savingLock.current) return;
+    if (
+      savingLock.current ||
+      vehicle.status !== 'ready'
+    ) return;
+
     savingLock.current = true;
     setSaving(true);
     setSaveError(false);
+
     try {
-      await saveVehicleConfiguration(draft);
-      if (navigation.isFocused()) goBack();
+      await saveAndEquipVehicle(vehicleId, draft);
+
+      if (navigation.isFocused()) {
+        router.dismissTo('/(tabs)');
+      }
     } catch {
       setSaveError(true);
     } finally {
@@ -167,14 +189,18 @@ function Workshop({ saved }: { saved: VehicleConfiguration }) {
         <Control label="Volver al garaje" disabled={saving} onPress={goBack}>
           <SymbolView name={{ ios: 'chevron.left', android: 'arrow_back' }} tintColor="#ffc774" size={19} accessible={false} />
         </Control>
-        <Text accessibilityRole="header" style={styles.title}>Taller</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          {definition.name}
+        </Text>
         <Control label="Restablecer" disabled={saving} onPress={() => setDraft(originalConfiguration)} />
       </View>
       <View style={[styles.stage, { minHeight: minViewportHeight }]}>
         {!focused ? <VehicleTransition lowered /> : vehicle.status === 'ready' ? (
           <SceneBoundary key={renderAttempt} fallback={
             <View style={styles.error}>
-              <Text accessibilityRole="alert" style={styles.label}>No se pudo mostrar el Deportivo.</Text>
+              <Text accessibilityRole="alert" style={styles.label}>
+                No se pudo mostrar el {definition.name}.
+              </Text>
               <Control label="Reintentar vista 3D" onPress={() => setRenderAttempt((value) => value + 1)} />
             </View>
           }>
@@ -185,7 +211,10 @@ function Workshop({ saved }: { saved: VehicleConfiguration }) {
             {vehicle.status === 'error' ? (
               <>
                 <Text accessibilityRole="alert" style={styles.label}>{vehicle.message}</Text>
-                <Control label="Reintentar" onPress={prepareVehicle} />
+                <Control
+                  label="Reintentar"
+                  onPress={() => prepareVehicle(vehicleId)}
+                />
               </>
             ) : (
               <>
@@ -197,24 +226,88 @@ function Workshop({ saved }: { saved: VehicleConfiguration }) {
         )}
       </View>
       <View style={styles.panel}>
-        <View style={styles.tabs}>
-          {categories.map((tab) => (
-            <Pressable
-              key={tab.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: category === tab.key }}
-              onPress={() => setCategory(tab.key)}
-              style={({ pressed }) => [styles.tab, category === tab.key && styles.selected, pressed && styles.pressed]}>
-              <Text style={[styles.tabLabel, category === tab.key && styles.activeLabel]}>{tab.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Animated.View key={category} entering={reducedMotion ? undefined : panelsIn} style={styles.panelBody}>
-          {category === 'paint' && <Swatches options={paints} selected={draft.paint} onSelect={(paint) => setDraft((value) => ({ ...value, paint }))} />}
-          {category === 'rims' && <Swatches options={rims} selected={draft.rims} onSelect={(rims) => setDraft((value) => ({ ...value, rims }))} />}
-        </Animated.View>
-        {saveError && <Text accessibilityRole="alert" style={styles.label}>No se pudo guardar. Puedes volver a intentarlo.</Text>}
-        <Control label={saving ? 'Guardando…' : 'Guardar personalización'} primary disabled={saving} onPress={() => { void save(); }} />
+        {vehicleId === 'sports' ? (
+          <>
+            <View style={styles.tabs}>
+              {categories.map((tab) => (
+                <Pressable
+                  key={tab.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{
+                    selected: category === tab.key,
+                  }}
+                  onPress={() => setCategory(tab.key)}
+                  style={({ pressed }) => [
+                    styles.tab,
+                    category === tab.key && styles.selected,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      category === tab.key && styles.activeLabel,
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Animated.View
+              key={category}
+              entering={reducedMotion ? undefined : panelsIn}
+              style={styles.panelBody}
+            >
+              {category === 'paint' && (
+                <Swatches
+                  options={paints}
+                  selected={draft.paint}
+                  onSelect={(paint) =>
+                    setDraft((value) => ({ ...value, paint }))
+                  }
+                />
+              )}
+
+              {category === 'rims' && (
+                <Swatches
+                  options={rims}
+                  selected={draft.rims}
+                  onSelect={(rims) =>
+                    setDraft((value) => ({ ...value, rims }))
+                  }
+                />
+              )}
+            </Animated.View>
+          </>
+        ) : (
+          <Text style={styles.label}>
+            La personalización de este vehículo estará
+            disponible próximamente.
+          </Text>
+        )}
+
+        {saveError && (
+          <Text accessibilityRole="alert" style={styles.label}>
+            No se pudo guardar. Puedes volver a intentarlo.
+          </Text>
+        )}
+
+        <Control
+          label={
+            saving
+              ? 'Guardando…'
+              : vehicleId === 'sports'
+                ? 'Guardar y equipar'
+                : 'Equipar vehículo'
+          }
+          primary
+          disabled={saving || vehicle.status !== 'ready'}
+          onPress={() => {
+            void save();
+          }}
+        />
       </View>
     </ScrollView>
   );
@@ -222,17 +315,78 @@ function Workshop({ saved }: { saved: VehicleConfiguration }) {
 
 export default function WorkshopScreen() {
   const state = useVehicleConfiguration();
+  const economy = useEconomy();
+
+  const params = useLocalSearchParams<{
+    vehicleId?: string;
+  }>();
+
+  const requestedId =
+    params.vehicleId ?? state.equippedVehicleId;
+
+  const vehicleId: VehicleId | undefined =
+    requestedId === 'sports' ||
+      requestedId === 'explorer' ||
+      requestedId === 'messenger'
+      ? requestedId
+      : undefined;
+
+  const unlocked =
+    vehicleId !== undefined &&
+    economy.ownedItems.includes(`vehicles:${vehicleId}`);
+
+  const ready = state.ready && economy.ready;
 
   return (
     <View style={styles.page}>
       <StatusBar style="light" />
-      <Image source={backdrop} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} />
-      <View style={styles.scrim} pointerEvents="none" />
+
+      <Image
+        source={backdrop}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        accessible={false}
+      />
+
+      <View
+        style={styles.scrim}
+        pointerEvents="none"
+      />
+
       <SafeAreaView style={styles.safe}>
-        {state.ready ? <Workshop saved={state.configuration} /> : (
-          <View style={styles.error} accessibilityLiveRegion="polite">
-            <Control label="Volver al garaje" onPress={goBack} />
-            <Text style={styles.label}>Cargando personalización…</Text>
+        {!ready ? (
+          <View
+            style={styles.error}
+            accessibilityLiveRegion="polite"
+          >
+            <Control
+              label="Volver"
+              onPress={goBack}
+            />
+
+            <Text style={styles.label}>
+              {economy.error
+                ? 'No se pudo cargar tu colección.'
+                : 'Cargando personalización…'}
+            </Text>
+          </View>
+        ) : vehicleId && unlocked ? (
+          <Workshop
+            key={vehicleId}
+            vehicleId={vehicleId}
+            saved={state.configurations[vehicleId]}
+          />
+        ) : (
+          <View style={styles.error}>
+            <Text style={styles.label}>
+              Este vehículo no está disponible
+              en tu colección.
+            </Text>
+
+            <Control
+              label="Volver"
+              onPress={goBack}
+            />
           </View>
         )}
       </SafeAreaView>
