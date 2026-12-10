@@ -2,7 +2,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber/native';
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { Fog, PerspectiveCamera, type Mesh } from 'three';
 
-import type { Vehicle } from '@/scenes/vehicle-session.native';
+import { retainVehicleResources, type Vehicle } from '@/scenes/vehicle-session.native';
 import type { VehicleConfiguration } from '@/vehicles/configuration';
 
 import { createRoadItems } from './road-items';
@@ -42,9 +42,17 @@ function Scenery({ vehicle, configuration, sim, phase, livePhase, attempt, reduc
   const size = useThree((state) => state.size);
   const invalidate = useThree((state) => state.invalidate);
 
-  useEffect(() => () => valley.dispose(), [valley]);
-  useEffect(() => () => items.dispose(), [items]);
-  useEffect(() => () => car?.dispose(), [car]);
+  useLayoutEffect(() => () => valley.dispose(), [valley]);
+  useLayoutEffect(() => () => items.dispose(), [items]);
+  useLayoutEffect(() => {
+    if (!vehicle || !car) return;
+
+    const releaseVehicle = retainVehicleResources(vehicle);
+    return () => {
+      car.dispose();
+      releaseVehicle();
+    };
+  }, [car, vehicle]);
   useEffect(() => () => { if (frame.current !== undefined) cancelAnimationFrame(frame.current); }, []);
   useLayoutEffect(() => {
     car?.updateAppearance(configuration);
@@ -83,8 +91,9 @@ function Scenery({ vehicle, configuration, sim, phase, livePhase, attempt, reduc
         reportedAttempt.current = attempt;
         frame.current = requestAnimationFrame(onReady);
       }
-    } catch {
+    } catch (cause: unknown) {
       hasFailed.current = true;
+      console.error('Falló el renderizado de la escena de aventura.', cause);
       onError();
     }
   }, 1);

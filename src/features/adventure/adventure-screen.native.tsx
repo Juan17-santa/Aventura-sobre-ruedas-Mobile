@@ -1,4 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
@@ -86,9 +87,10 @@ export default function AdventureScreen() {
   const activeRef = useRef(active);
   const introFailed = useRef(false);
   const saved = useVehicleConfiguration();
+  const focused = useIsFocused();
   const vehicleId = runVehicle?.id ?? saved.equippedVehicleId;
   const configuration = runVehicle?.configuration ?? saved.configurations[vehicleId];
-  const prepared = useVehicle(saved.ready, vehicleId);
+  const prepared = useVehicle(saved.ready && focused, vehicleId);
   const reducedMotion = useReducedMotion();
   const distancePublishedAt = useRef(0);
   const mounted = useRef(false);
@@ -316,10 +318,10 @@ export default function AdventureScreen() {
     <View style={page.root}>
       <StatusBar style="light" />
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {phase !== 'error' && (
+        {phase !== 'error' && focused && active && (
           <SceneBoundary key={sceneKey} fallback={null} onError={sceneError}>
             <RunnerScene vehicle={vehicle} configuration={configuration}
-              sim={sim} phase={phase} livePhase={livePhase} attempt={attempt} active={active} reducedMotion={reducedMotion}
+              sim={sim} phase={phase} livePhase={livePhase} attempt={attempt} active={active && focused} reducedMotion={reducedMotion}
               onReady={() => {
                 if (livePhase.current === 'loading') setStage(activeRef.current ? 'countdown' : 'paused');
               }}

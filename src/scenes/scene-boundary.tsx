@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 export class SceneBoundary extends Component<
   { children: ReactNode; fallback: ReactNode; onError?: () => void },
@@ -10,7 +10,8 @@ export class SceneBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch() {
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Falló el montaje de una escena 3D.', error, info.componentStack);
     this.props.onError?.();
   }
 

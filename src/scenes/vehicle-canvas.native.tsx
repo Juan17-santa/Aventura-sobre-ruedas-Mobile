@@ -6,7 +6,7 @@ import { originalConfiguration, type VehicleConfiguration } from '@/vehicles/con
 import { createVehicleAppearance } from '@/vehicles/vehicle-appearance';
 
 import { frameVehicle } from './vehicle-framing';
-import type { Vehicle } from './vehicle-session.native';
+import { retainVehicleResources, type Vehicle } from './vehicle-session.native';
 
 export type FrameTiming = { viewportMs: number; submitMs: number };
 
@@ -95,7 +95,13 @@ export function VehicleInstance({
     appearance.update(configuration);
     invalidate();
   }, [appearance, configuration, invalidate]);
-  useEffect(() => () => appearance.dispose(), [appearance]);
+  useLayoutEffect(() => {
+    const releaseVehicle = retainVehicleResources(vehicle);
+    return () => {
+      appearance.dispose();
+      releaseVehicle();
+    };
+  }, [appearance, vehicle]);
   useLayoutEffect(() => {
     if (!rotationControl) return;
     rotationControl.current = (angle) => {

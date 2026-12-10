@@ -13,6 +13,17 @@ import {
 
 export type Vehicle = Awaited<ReturnType<typeof loadVehicle>>;
 
+type VehicleResources = {
+  references: number;
+  disposalRequested: boolean;
+  disposed: boolean;
+};
+
+type VehicleLoadRequest = {
+  id: number;
+  vehicleId: VehicleId;
+};
+
 type VehicleState =
   | { status: 'idle' }
   | {
@@ -33,6 +44,9 @@ type VehicleState =
 
 let state: VehicleState = { status: 'idle' };
 let requestId = 0;
+let activeLoad: VehicleLoadRequest | undefined;
+let queuedLoad: VehicleLoadRequest | undefined;
+const vehicleResources = new WeakMap<Vehicle, VehicleResources>();
 
 const listeners = new Set<() => void>();
 
@@ -56,6 +70,101 @@ function getSnapshot() {
   return state;
 }
 
+function resourcesFor(vehicle: Vehicle) {
+  let resources = vehicleResources.get(vehicle);
+  if (!resources) {
+    resources = { references: 0, disposalRequested: false, disposed: false };
+    vehicleResources.set(vehicle, resources);
+  }
+  return resources;
+}
+
+function disposeWhenUnused(vehicle: Vehicle) {
+  const resources = resourcesFor(vehicle);
+  if (resources.disposed) return;
+
+  resources.disposalRequested = true;
+  if (resources.references > 0) return;
+
+  resources.disposed = true;
+  resources.disposalRequested = false;
+  disposeVehicle(vehicle.scene);
+}
+
+export function retainVehicleResources(vehicle: Vehicle) {
+  const resources = resourcesFor(vehicle);
+  if (resources.disposed) {
+    throw new Error('No se pueden retener los recursos de un vehículo liberado.');
+  }
+
+  resources.references += 1;
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    resources.references -= 1;
+
+    if (resources.references === 0 && resources.disposalRequested) {
+      disposeWhenUnused(vehicle);
+    }
+  };
+}
+
+function finishLoad(request: VehicleLoadRequest) {
+  if (activeLoad !== request) return;
+
+  activeLoad = undefined;
+  const nextLoad = queuedLoad;
+  queuedLoad = undefined;
+
+  if (nextLoad?.id === requestId) {
+    startLoad(nextLoad);
+  }
+}
+
+function startLoad(request: VehicleLoadRequest) {
+  activeLoad = request;
+
+  void loadVehicle(request.vehicleId, (stage) => {
+    if (request.id !== requestId) return;
+
+    publish({
+      status: 'loading',
+      vehicleId: request.vehicleId,
+      stage,
+    });
+  }).then(
+    (vehicle) => {
+      if (request.id !== requestId) {
+        disposeWhenUnused(vehicle);
+      } else {
+        publish({
+          status: 'ready',
+          vehicleId: request.vehicleId,
+          vehicle,
+        });
+      }
+
+      finishLoad(request);
+    },
+    (cause: unknown) => {
+      if (request.id === requestId) {
+        publish({
+          status: 'error',
+          vehicleId: request.vehicleId,
+          message:
+            cause instanceof Error
+              ? cause.message
+              : 'No se pudo preparar el vehículo.',
+        });
+      }
+
+      finishLoad(request);
+    },
+  );
+}
+
 export function prepareVehicle(
   vehicleId: VehicleId = defaultVehicleId,
 ) {
@@ -66,7 +175,7 @@ export function prepareVehicle(
     return;
   }
 
-  const currentRequest = ++requestId;
+  const request = { id: ++requestId, vehicleId };
 
   const previousVehicle =
     state.status === 'ready' ? state.vehicle : undefined;
@@ -76,49 +185,21 @@ export function prepareVehicle(
     vehicleId,
     stage: 'asset',
   });
+  if (previousVehicle) {
+    disposeWhenUnused(previousVehicle);
+  }
 
-  void loadVehicle(vehicleId, (stage) => {
-    if (currentRequest !== requestId) return;
+  if (activeLoad) {
+    if (activeLoad.vehicleId === vehicleId) {
+      activeLoad.id = request.id;
+      queuedLoad = undefined;
+    } else {
+      queuedLoad = request;
+    }
+    return;
+  }
 
-    publish({
-      status: 'loading',
-      vehicleId,
-      stage,
-    });
-  }).then(
-    (vehicle) => {
-      if (previousVehicle) {
-        disposeVehicle(previousVehicle.scene);
-      }
-
-      if (currentRequest !== requestId) {
-        disposeVehicle(vehicle.scene);
-        return;
-      }
-
-      publish({
-        status: 'ready',
-        vehicleId,
-        vehicle,
-      });
-    },
-    (cause: unknown) => {
-      if (previousVehicle) {
-        disposeVehicle(previousVehicle.scene);
-      }
-
-      if (currentRequest !== requestId) return;
-
-      publish({
-        status: 'error',
-        vehicleId,
-        message:
-          cause instanceof Error
-            ? cause.message
-            : 'No se pudo preparar el vehículo.',
-      });
-    },
-  );
+  startLoad(request);
 }
 
 const idleState: VehicleState = { status: 'idle' };
