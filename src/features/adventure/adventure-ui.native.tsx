@@ -30,8 +30,8 @@ export function IconAction({ label, icon, onPress }: {
   );
 }
 
-export function Introduction({ best, ready, onStart, onExit }: {
-  best: number; ready: boolean; onStart: () => void; onExit: () => void;
+export function Introduction({ vehicleName, best, ready, onStart, onExit }: {
+  vehicleName: string; best: number; ready: boolean; onStart: () => void; onExit: () => void;
 }) {
   return (
     <SafeAreaView style={styles.fill} pointerEvents="box-none">
@@ -42,7 +42,7 @@ export function Introduction({ best, ready, onStart, onExit }: {
         <View style={styles.introSpacer} />
         <View style={styles.introContent}>
           <View style={styles.rule} />
-          <Text accessibilityRole="header" style={styles.title}>La aventura{'\n'}del Deportivo</Text>
+          <Text accessibilityRole="header" style={styles.title}>La aventura{'\n'}del {vehicleName}</Text>
           <Text style={styles.body}>Conduce por el valle, esquiva los obstáculos y recoge monedas.</Text>
           <View style={styles.instructions}>
             <View style={styles.arrows} accessible={false}>

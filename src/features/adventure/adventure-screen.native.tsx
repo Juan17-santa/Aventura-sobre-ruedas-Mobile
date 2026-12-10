@@ -7,8 +7,10 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import { SceneBoundary } from '@/scenes/scene-boundary';
 import { prepareVehicle, useVehicle } from '@/scenes/vehicle-session.native';
-import { originalConfiguration } from '@/vehicles/configuration';
+import type { VehicleConfiguration } from '@/vehicles/configuration';
 import { useVehicleConfiguration } from '@/vehicles/configuration-store';
+import { vehicleCatalog } from '@/vehicles/vehicle-catalog';
+import type { VehicleId } from '@/vehicles/vehicle-catalog';
 
 import { Action, Hud, Introduction, Overlay, Results, styles } from './adventure-ui.native';
 import { readRecord, saveRecord, type PersonalRecord } from './record-storage';
@@ -16,6 +18,7 @@ import { useCrashSound } from './runner-audio.native';
 import { runner } from './runner-config';
 import { RunnerScene, type Phase } from './runner-scene.native';
 import { RunnerSimulation } from './runner-simulation';
+import { addCoins } from '@/features/economy/economy-store';
 
 const emptyStats = { distance: 0, coins: 0 };
 const distanceUpdateMs = 100;
@@ -62,6 +65,18 @@ export default function AdventureScreen() {
   const [sceneKey, setSceneKey] = useState(0);
   const [count, setCount] = useState(3);
   const [finalStats, setFinalStats] = useState(emptyStats);
+  const [runVehicle, setRunVehicle] = useState<{
+    id: VehicleId;
+    configuration: VehicleConfiguration;
+  } | null>(null);
+
+  const [rewardStatus, setRewardStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
+
+  const rewardLock = useRef(false);
+  const rewardSaved = useRef(false);
+
   const [record, setRecord] = useState<PersonalRecord | null>(null);
   const bestDistance = record?.distance ?? 0;
   const [recordReady, setRecordReady] = useState(false);
@@ -70,14 +85,16 @@ export default function AdventureScreen() {
   const [active, setActive] = useState(!AppState.currentState || AppState.currentState === 'active');
   const activeRef = useRef(active);
   const introFailed = useRef(false);
-  const [configuration, setConfiguration] = useState(originalConfiguration);
-  const prepared = useVehicle();
   const saved = useVehicleConfiguration();
+  const vehicleId = runVehicle?.id ?? saved.equippedVehicleId;
+  const configuration = runVehicle?.configuration ?? saved.configurations[vehicleId];
+  const prepared = useVehicle(saved.ready, vehicleId);
   const reducedMotion = useReducedMotion();
   const distancePublishedAt = useRef(0);
   const mounted = useRef(false);
   const playCrashSound = useCrashSound();
   const vehicle = prepared.status === 'ready' ? prepared.vehicle : undefined;
+  const vehicleName = vehicleCatalog[vehicleId].name;
 
   useEffect(() => {
     mounted.current = true;
@@ -114,6 +131,14 @@ export default function AdventureScreen() {
           pause();
           return true;
         case 'crash':
+          return true;
+
+        case 'results':
+          if (rewardLock.current || !rewardSaved.current) {
+            return true;
+          }
+
+          exit();
           return true;
         case 'loading':
         case 'paused':
@@ -162,18 +187,35 @@ export default function AdventureScreen() {
   }, [phase, reducedMotion, setStage]);
 
   const start = () => {
+    if (rewardLock.current) return;
+
+    const selectedVehicleId = runVehicle?.id ?? saved.equippedVehicleId;
+    const selectedConfiguration =
+      runVehicle?.configuration ?? saved.configurations[selectedVehicleId];
+
+    if (!runVehicle) {
+      setRunVehicle({
+        id: selectedVehicleId,
+        configuration: { ...selectedConfiguration },
+      });
+    }
+
     if (introFailed.current) {
       introFailed.current = false;
       setSceneKey((value) => value + 1);
     }
-    if (prepared.status === 'error') prepareVehicle();
+
+    if (prepared.status === 'error') prepareVehicle(selectedVehicleId);
+
+    rewardSaved.current = false;
+    setRewardStatus('idle');
+
     sim.reset();
     distancePublishedAt.current = 0;
     hudStats.publish(0, 0);
     setFinalStats(emptyStats);
     setNewRecord(false);
     setCount(3);
-    setConfiguration({ ...saved.configuration });
     setAttempt((value) => value + 1);
     setStage('loading');
   };
@@ -193,14 +235,45 @@ export default function AdventureScreen() {
     });
   };
 
+  const creditReward = async (coins: number) => {
+    if (rewardLock.current || rewardSaved.current) return;
+
+    rewardLock.current = true;
+    setRewardStatus('saving');
+
+    try {
+      await addCoins(coins);
+
+      rewardSaved.current = true;
+
+      if (mounted.current) {
+        setRewardStatus('saved');
+      }
+    } catch {
+      if (mounted.current) {
+        setRewardStatus('error');
+      }
+    } finally {
+      rewardLock.current = false;
+    }
+  };
+
   const tick = () => {
     if (livePhase.current !== 'playing') return;
+
     const coins = sim.collected;
 
     if (sim.crashed) {
       const distance = Math.floor(sim.distance);
       const finished = hudStats.publish(distance, coins);
+
+      setStage('crash');
       setFinalStats(finished);
+
+      // Acreditar las monedas de la partida.
+      void creditReward(finished.coins);
+
+      // Gestionar el récord personal.
       if (distance > bestDistance) {
         setNewRecord(recordProblem !== 'read');
         setRecord(finished);
@@ -208,19 +281,24 @@ export default function AdventureScreen() {
       } else if (recordProblem) {
         persist(record);
       }
-      setStage('crash');
+
       void playCrashSound();
       Vibration.vibrate(65);
+
       return;
     }
 
     const previous = hudStats.getSnapshot();
     const now = performance.now();
+
     if (now - distancePublishedAt.current >= distanceUpdateMs) {
       distancePublishedAt.current = now;
-      hudStats.publish(Math.floor(sim.distance), coins);
+
+      hudStats.publish(
+        Math.floor(sim.distance),
+        coins,
+      );
     } else if (coins !== previous.coins) {
-      // A pickup is visible on its simulation frame, independently of the distance cadence.
       hudStats.publish(previous.distance, coins);
     }
   };
@@ -240,7 +318,7 @@ export default function AdventureScreen() {
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         {phase !== 'error' && (
           <SceneBoundary key={sceneKey} fallback={null} onError={sceneError}>
-            <RunnerScene vehicle={vehicle} configuration={phase === 'intro' ? saved.configuration : configuration}
+            <RunnerScene vehicle={vehicle} configuration={configuration}
               sim={sim} phase={phase} livePhase={livePhase} attempt={attempt} active={active} reducedMotion={reducedMotion}
               onReady={() => {
                 if (livePhase.current === 'loading') setStage(activeRef.current ? 'countdown' : 'paused');
@@ -251,7 +329,7 @@ export default function AdventureScreen() {
       </View>
       {phase === 'playing' && <DrivingSurface sim={sim} livePhase={livePhase} />}
 
-      {phase === 'intro' && <Introduction best={bestDistance} ready={recordReady && saved.ready}
+      {phase === 'intro' && <Introduction vehicleName={vehicleName} best={bestDistance} ready={recordReady && saved.ready}
         onStart={start} onExit={exit} />}
       {(phase === 'playing' || phase === 'countdown') && (
         <LiveHud stats={hudStats} onPause={pause} playing={phase === 'playing'} />
@@ -264,7 +342,7 @@ export default function AdventureScreen() {
       {phase === 'loading' && (
         <Overlay title="Preparando el valle" reducedMotion={reducedMotion}>
           {!reducedMotion && <ActivityIndicator color="#ffc774" />}
-          <Text style={styles.body} accessibilityLiveRegion="polite">Tu Deportivo estará listo en un momento.</Text>
+          <Text style={styles.body} accessibilityLiveRegion="polite">Tu {vehicleName} estará listo en un momento.</Text>
           <Action label="Regresar al garaje" onPress={() => confirm(false)} />
         </Overlay>
       )}
@@ -283,12 +361,71 @@ export default function AdventureScreen() {
       )}
       {phase === 'crash' && !reducedMotion && <View style={[StyleSheet.absoluteFill, page.impact]} />}
       {phase === 'results' && (
-        <Overlay title="¡Fin de la aventura!" reducedMotion={reducedMotion}>
-          <Results {...finalStats} best={bestDistance} newRecord={newRecord} reducedMotion={reducedMotion} />
-          {recordProblem === 'write' && <Action label="Reintentar guardar récord" onPress={() => persist(record)} />}
-          {recordProblem === 'read' && <Text style={styles.body}>El récord guardado no está disponible.</Text>}
-          <Action label="Volver a jugar" onPress={start} primary />
-          <Action label="Regresar al garaje" onPress={exit} />
+        <Overlay
+          title="¡Fin de la aventura!"
+          reducedMotion={reducedMotion}
+        >
+          <Results
+            {...finalStats}
+            best={bestDistance}
+            newRecord={newRecord}
+            reducedMotion={reducedMotion}
+          />
+
+          {rewardStatus === 'saving' && (
+            <Text style={styles.body}>
+              Guardando tus monedas...
+            </Text>
+          )}
+
+          {rewardStatus === 'saved' && finalStats.coins > 0 && (
+            <Text style={page.rewardSuccess}>
+              +{finalStats.coins} monedas agregadas a tu saldo
+            </Text>
+          )}
+
+          {rewardStatus === 'error' && (
+            <>
+              <Text style={page.rewardError}>
+                No se pudieron guardar tus monedas.
+              </Text>
+
+              <Action
+                label="Reintentar guardar monedas"
+                onPress={() => {
+                  void creditReward(finalStats.coins);
+                }}
+              />
+            </>
+          )}
+
+          {recordProblem === 'write' && (
+            <Action
+              label="Reintentar guardar récord"
+              onPress={() => persist(record)}
+            />
+          )}
+
+          {recordProblem === 'read' && (
+            <Text style={styles.body}>
+              El récord guardado no está disponible.
+            </Text>
+          )}
+
+          {rewardStatus === 'saved' && (
+            <>
+              <Action
+                label="Volver a jugar"
+                onPress={start}
+                primary
+              />
+
+              <Action
+                label="Regresar al garaje"
+                onPress={exit}
+              />
+            </>
+          )}
         </Overlay>
       )}
     </View>
@@ -334,6 +471,23 @@ function DrivingSurface({ sim, livePhase }: { sim: RunnerSimulation; livePhase: 
 }
 
 const page = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#51364c' },
-  impact: { backgroundColor: '#29142166' },
+  root: {
+    flex: 1,
+    backgroundColor: '#51364c',
+  },
+  impact: {
+    backgroundColor: '#29142166',
+  },
+  rewardSuccess: {
+    color: '#70d6a3',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  rewardError: {
+    color: '#ff9292',
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
 });
