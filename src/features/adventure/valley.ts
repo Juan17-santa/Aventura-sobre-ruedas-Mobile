@@ -6,6 +6,7 @@ import {
 } from 'three';
 
 import { runner } from './runner-config';
+import type { SceneryProfile } from './scenery-profiles';
 
 const length = runner.segmentLength;
 const count = 8;
@@ -15,16 +16,19 @@ const decorationEdge = Math.max(shoulderWidth, runner.roadWidth) / 2 + 0.35;
 const modular = (value: number, span: number) => ((value % span) + span) % span;
 const angular = (z: number) => z * 2 * Math.PI / period;
 
-function terrainHeight(x: number, z: number) {
+function terrainHeight(x: number, z: number, scenery?: SceneryProfile) {
   const edge = Math.min(1, Math.max(0, (Math.abs(x) - 6) / 17));
   const angle = angular(z);
   const ridge = Math.pow(Math.max(0, Math.sin(angle * 4 + x * 0.16) * 0.46 +
     Math.cos(angle * 7 - x * 0.07) * 0.25 + 0.36), 1.35);
   const foothills = Math.sin(angle * 9 + x * 0.25) * 0.65 + Math.cos(angle * 13 - x * 0.41) * 0.36;
-  return -0.09 + edge * (ridge * Math.min(25, Math.abs(x) * 0.49) + foothills - 1.5);
+  return -0.09 + edge * (
+    ridge * Math.min(25, Math.abs(x) * 0.49) * (scenery?.ridgeHeight ?? 1) +
+    foothills * (scenery?.terrainRelief ?? 1) - 1.5
+  );
 }
 
-export function createValley() {
+export function createValley(scenery?: SceneryProfile) {
   const root = new Group();
   const geometries: BufferGeometry[] = [];
   const materials: Material[] = [];
@@ -36,9 +40,15 @@ export function createValley() {
   const rock = addGeometry(new IcosahedronGeometry(1, 1));
   const pine = addGeometry(new ConeGeometry(1, 1, 7));
   const trunk = addGeometry(new CylinderGeometry(0.7, 1, 1, 5));
+  const cactusStem = addGeometry(new CylinderGeometry(0.18, 0.22, 1, 8));
+  const cactusArm = addGeometry(new CylinderGeometry(0.1, 0.1, 1, 7));
+  const palmLeaf = addGeometry(new ConeGeometry(0.16, 1.1, 5));
   const terrain = addMaterial(new MeshLambertMaterial({ vertexColors: true }));
   const asphalt = addMaterial(new ShaderMaterial({
-    uniforms: { fogTint: { value: new Color('#e4a47d') } },
+    uniforms: {
+      fogTint: { value: new Color(scenery?.fogColor ?? '#e4a47d') },
+      roadTint: { value: scenery ? new Color(scenery.roadColor) : new Color(0.113, 0.102, 0.103) },
+    },
     vertexShader: `
       varying vec3 p;
       varying float depth;
@@ -50,33 +60,57 @@ export function createValley() {
       }`,
     fragmentShader: `
       uniform vec3 fogTint;
+      uniform vec3 roadTint;
       varying vec3 p;
       varying float depth;
       void main() {
         vec2 grainCell = floor(p.xz * 520.0);
         float grain = fract(sin(dot(grainCell, vec2(12.9898, 78.233))) * 43758.5453);
         float lane = 1.0 - smoothstep(.05,.16,abs(fract((p.x * 10.8 + 4.95) / 3.3)-.5));
-        vec3 base = vec3(.113,.102,.103) + (grain-.5)*.021 - lane*.009;
+        vec3 base = roadTint + (grain-.5)*.021 - lane*.009;
         gl_FragColor = vec4(mix(base, fogTint, smoothstep(46.0,165.0,depth)),1.0);
         #include <colorspace_fragment>
       }`,
   }));
-  const shoulder = addMaterial(new MeshLambertMaterial({ color: '#ae8063' }));
+  const shoulder = addMaterial(new MeshLambertMaterial({ color: scenery?.shoulderColor ?? '#ae8063' }));
   const stripe = addMaterial(new MeshBasicMaterial({ color: '#fff1ca' }));
-  const bark = addMaterial(new MeshLambertMaterial({ color: '#594136' }));
+  const bark = addMaterial(new MeshLambertMaterial({
+    color: scenery?.vegetation === 'cactus' ? '#456c4b' : '#594136',
+  }));
   const needles = addMaterial(new MeshLambertMaterial({ color: '#ffffff', flatShading: true }));
   const stone = addMaterial(new MeshLambertMaterial({ color: '#ffffff', flatShading: true }));
-  const water = addMaterial(new MeshBasicMaterial({ color: '#a9d8d1', side: DoubleSide }));
+  const water = addMaterial(new MeshBasicMaterial({
+    color: scenery?.waterColor ?? '#a9d8d1',
+    side: DoubleSide,
+  }));
   const whiteWater = addMaterial(new MeshBasicMaterial({ color: '#eff7e5', transparent: true, opacity: 0.65 }));
   const sky = addMaterial(new ShaderMaterial({
     side: BackSide, depthWrite: false,
+    uniforms: scenery ? {
+      skyTop: { value: new Color(scenery.skyTop) },
+      skyHorizon: { value: new Color(scenery.skyHorizon) },
+      sunTint: { value: new Color(scenery.sunColor) },
+    } : undefined,
     vertexShader: `
       varying vec3 skyDirection;
       void main() {
         skyDirection = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
-    fragmentShader: `
+    fragmentShader: scenery ? `
+      uniform vec3 skyTop;
+      uniform vec3 skyHorizon;
+      uniform vec3 sunTint;
+      varying vec3 skyDirection;
+      void main() {
+        vec3 dir = normalize(skyDirection);
+        vec3 sky = mix(skyHorizon, skyTop, smoothstep(-.04,.55,dir.y));
+        float sun = max(0.,dot(dir,normalize(vec3(-.24,.17,-1.))));
+        sky += sunTint * pow(sun,16.) * .16;
+        sky = mix(sky, sunTint, smoothstep(.99903,.99922,sun));
+        gl_FragColor = vec4(sky,1.);
+        #include <colorspace_fragment>
+      }` : `
       varying vec3 skyDirection;
       void main() {
         vec3 dir = normalize(skyDirection);
@@ -119,15 +153,15 @@ export function createValley() {
     const colors: number[] = [];
     const faces: number[] = [];
     const color = new Color();
-    const clay = new Color('#b68b64');
-    const forest = new Color('#5c6a47');
-    const shale = new Color('#746678');
+    const clay = new Color(scenery?.terrainBase ?? '#b68b64');
+    const forest = new Color(scenery?.terrainCover ?? '#5c6a47');
+    const shale = new Color(scenery?.terrainStone ?? '#746678');
     const xs = [-96,-72,-56,-43,-34,-27,-22,-17,-13,-10,-7,-6,6,7,10,13,17,22,27,34,43,56,72,96];
     for (let row = 0; row <= 16; row++) {
       const z = -row * length / 16;
       const worldZ = z - index * length;
       for (const [column, x] of xs.entries()) {
-        const y = terrainHeight(x, worldZ);
+        const y = terrainHeight(x, worldZ, scenery);
         positions.push(x, y, z);
         const shade = Math.cos(angular(worldZ) * 29 + x * 1.7) * 0.075;
         color.copy(clay).lerp(forest, Math.min(1, Math.abs(x - 2) / 23 + shade))
@@ -179,32 +213,83 @@ export function createValley() {
       return undefined;
     });
 
-    let seed = 859 + index * 1531;
+    const profileSeed = scenery
+      ? Array.from(scenery.id).reduce((hash, character) => hash + character.charCodeAt(0), 0)
+      : 0;
+    let seed = 859 + index * 1531 + profileSeed * 17;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const trees = Array.from({ length: 32 }, (_, i) => {
+    const vegetationCount = scenery?.vegetationCount ?? 32;
+    const trees = Array.from({ length: vegetationCount }, (_, i) => {
       const offset = 7.2 + Math.pow(random(), 1.65) * 52;
       const z = -random() * length;
       const height = 1.1 + random() * 4.1;
       // The widest tier has radius height * 0.25, regardless of its yaw.
       const x = (i % 2 ? 1 : -1) * Math.max(offset, decorationEdge + height * 0.25);
-      return { x, z, y: terrainHeight(x, z - index * length), height,
-        tint: new Color().setHSL(0.23 + random() * 0.18, 0.25 + random() * 0.24, 0.19 + random() * 0.16) };
+      const hue = scenery
+        ? scenery.vegetationHue[0] + random() * (scenery.vegetationHue[1] - scenery.vegetationHue[0])
+        : 0.23 + random() * 0.18;
+      const saturation = scenery
+        ? scenery.vegetationSaturation[0] + random() *
+          (scenery.vegetationSaturation[1] - scenery.vegetationSaturation[0])
+        : 0.25 + random() * 0.24;
+      const lightness = scenery
+        ? scenery.vegetationLightness[0] + random() *
+          (scenery.vegetationLightness[1] - scenery.vegetationLightness[0])
+        : 0.19 + random() * 0.16;
+      return { x, z, y: terrainHeight(x, z - index * length, scenery), height,
+        tint: new Color().setHSL(hue, saturation, lightness) };
     });
-    instances(group, trunk, bark, trees.length, (i) => {
-      const { x, z, y, height } = trees[i];
-      dummy.position.set(x, y + height * 0.24, z);
-      dummy.scale.set(height * 0.055, height * 0.51, height * 0.055);
-      return undefined;
-    });
-    instances(group, pine, needles, trees.length * 3, (i) => {
-      const { x, z, y, height, tint } = trees[Math.floor(i / 3)];
-      const tier = i % 3;
-      dummy.position.set(x, y + height * (0.48 + tier * 0.16), z);
-      dummy.scale.set(height * (0.25 - tier * 0.047), height * 0.46, height * (0.23 - tier * 0.039));
-      dummy.rotation.y = i * 1.45;
-      return tint;
-    });
-    instances(group, rock, stone, 28, (i) => {
+    if (scenery?.vegetation === 'cactus') {
+      instances(group, cactusStem, needles, trees.length, (i) => {
+        const { x, z, y, height, tint } = trees[i];
+        dummy.position.set(x, y + height * 0.24, z);
+        dummy.scale.set(height * 0.075, height * 0.36, height * 0.075);
+        return tint;
+      });
+      instances(group, cactusArm, needles, trees.length * 4, (i) => {
+        const plant = trees[Math.floor(i / 4)];
+        const arm = i % 4;
+        const side = arm % 2 ? 1 : -1;
+        const xOffset = plant.height * 0.11;
+        dummy.position.set(
+          plant.x + side * xOffset,
+          plant.y + plant.height * (arm < 2 ? 0.28 : 0.43),
+          plant.z,
+        );
+        dummy.scale.set(plant.height * 0.045, plant.height * 0.14, plant.height * 0.045);
+        dummy.rotation.z = arm < 2 ? side * Math.PI / 2 : 0;
+        return plant.tint;
+      });
+    } else {
+      instances(group, trunk, bark, trees.length, (i) => {
+        const { x, z, y, height } = trees[i];
+        dummy.position.set(x, y + height * 0.24, z);
+        dummy.scale.set(height * 0.055, height * 0.51, height * 0.055);
+        return undefined;
+      });
+      if (scenery?.vegetation === 'palm') {
+        instances(group, palmLeaf, needles, trees.length * 5, (i) => {
+          const { x, z, y, height, tint } = trees[Math.floor(i / 5)];
+          const leaf = i % 5;
+          dummy.position.set(x, y + height * 0.8, z);
+          dummy.scale.set(height * 0.2, height * 0.36, height * 0.2);
+          dummy.rotation.z = (leaf - 2) * 0.48;
+          dummy.rotation.y = leaf * 1.26;
+          return tint;
+        });
+      } else {
+        instances(group, pine, needles, trees.length * 3, (i) => {
+          const { x, z, y, height, tint } = trees[Math.floor(i / 3)];
+          const tier = i % 3;
+          dummy.position.set(x, y + height * (0.48 + tier * 0.16), z);
+          dummy.scale.set(height * (0.25 - tier * 0.047), height * 0.46, height * (0.23 - tier * 0.039));
+          dummy.rotation.y = i * 1.45;
+          return tint;
+        });
+      }
+    }
+
+    instances(group, rock, stone, scenery?.rockCount ?? 28, (i) => {
       const side = i % 2 ? -1 : 1;
       const x = side * (6.4 + random() * 42);
       const z = -random() * length;
@@ -213,14 +298,45 @@ export function createValley() {
       dummy.scale.set(size, size * 0.67, size * 1.4);
       dummy.rotation.set(random() * 0.6, random() * 6.28, random() * 0.65);
       clearRoad(dummy, rock);
-      dummy.position.y = terrainHeight(dummy.position.x, z - index * length) + size * 0.19;
+      dummy.position.y = terrainHeight(dummy.position.x, z - index * length, scenery) + size * 0.19;
+      if (scenery) {
+        return new Color(scenery.rockColors[0]).lerp(
+          new Color(scenery.rockColors[1]),
+          random(),
+        );
+      }
       return new Color().setHSL(0.055 + random() * 0.07, 0.13, 0.34 + random() * 0.22);
     });
 
-    if (index === 2 || index === 5) {
+    if (scenery?.landmark === 'canyon') {
+      instances(group, rock, stone, 8, (i) => {
+        const side = i % 2 ? -1 : 1;
+        const x = side * (9 + random() * 7);
+        const z = -random() * length;
+        const size = 4 + random() * 7;
+        dummy.position.set(x, size * 0.3, z);
+        dummy.scale.set(size, size * 1.35, 3 + random() * 3);
+        dummy.rotation.set(random() * 0.2, random() * 0.5, side * 0.08);
+        clearRoad(dummy, rock);
+        dummy.position.y = terrainHeight(dummy.position.x, z - index * length, scenery) +
+          size * 0.19;
+        return new Color(scenery.rockColors[i % 2]);
+      });
+    }
+
+    if (scenery?.landmark === 'coast') {
+      for (const side of [-1, 1]) {
+        const sea = surface(group, box, water, side * 27, -0.52, -length / 2, 36, 0.12, length);
+        clearRoad(sea, box);
+        const shore = surface(group, box, water, side * 9, -0.055, -length / 2, 2.4, 0.035, length);
+        clearRoad(shore, box);
+      }
+    }
+
+    if ((!scenery || scenery.landmark === 'waterfalls') && (index === 2 || index === 5)) {
       const x = index === 2 ? 15 : -21;
       const z = -21;
-      const base = terrainHeight(x, z - index * length);
+      const base = terrainHeight(x, z - index * length, scenery);
       const height = index === 2 ? 12 : 16;
       instances(group, rock, stone, 10, (i) => {
         const side = i % 2 ? 1 : -1;
@@ -249,12 +365,13 @@ export function createValley() {
     const positions: number[] = [];
     const colors: number[] = [];
     const faces: number[] = [];
-    const top = new Color(['#82687e', '#9a7686', '#b58b91'][layer]);
-    const base = new Color('#dfa285');
+    const top = new Color(scenery?.ridgeColors[layer] ?? ['#82687e', '#9a7686', '#b58b91'][layer]);
+    const base = new Color(scenery?.skyHorizon ?? '#dfa285');
     for (let i = 0; i <= 90; i++) {
       const x = (i - 45) * 4.1;
-      const h = 6 + layer * 8 + Math.abs(Math.sin(i * .147 + layer)) * (11 + layer * 9) +
-        Math.abs(Math.sin(i * .338 - layer)) * 7 + Math.sin(i * .94) * 2.3 + Math.sin(i * 2.14) * 1.4;
+      const h = (6 + layer * 8 + Math.abs(Math.sin(i * .147 + layer)) * (11 + layer * 9) +
+        Math.abs(Math.sin(i * .338 - layer)) * 7 + Math.sin(i * .94) * 2.3 +
+        Math.sin(i * 2.14) * 1.4) * (scenery?.ridgeHeight ?? 1);
       const z = -145 - layer * 27 - Math.sin(i * .12) * 12;
       positions.push(x, -7, z, x, h, z);
       colors.push(base.r, base.g, base.b, top.r, top.g, top.b);

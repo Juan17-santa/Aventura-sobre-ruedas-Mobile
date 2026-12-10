@@ -1,3 +1,5 @@
+import type { StoryChapterId } from '@/features/story/story-catalog';
+
 export type ShopCategory =
     | 'vehicles'
     | 'body-colors'
@@ -16,10 +18,26 @@ export type RetiredShopItemId =
 
 export type StoredShopItemId = ShopItemId | RetiredShopItemId;
 
+export type StorySettlement = {
+    runId: string;
+    chapterId: StoryChapterId;
+    coinsCollected: number;
+    firstClearReward: number;
+    coinsCredited: number;
+    won: boolean;
+};
+
+export type StoryProgress = {
+    completedChapterIds: StoryChapterId[];
+    firstClearClaimedChapterIds: StoryChapterId[];
+    settlements: StorySettlement[];
+};
+
 export type EconomyData = {
     version: 1;
     balance: number;
     ownedItems: StoredShopItemId[];
+    storyProgress: StoryProgress;
 };
 
 export type EconomyState = EconomyData & {
@@ -36,4 +54,9 @@ export const initialEconomy: EconomyData = {
     version: 1,
     balance: 0,
     ownedItems: ['vehicles:sports'],
+    storyProgress: {
+        completedChapterIds: [],
+        firstClearClaimedChapterIds: [],
+        settlements: [],
+    },
 };

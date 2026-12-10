@@ -21,6 +21,15 @@ export const runner = {
 export const lanes = [-1, 0, 1] as const;
 export type Lane = (typeof lanes)[number];
 
+export type RunnerDifficultyProfile = {
+  speedMultiplier: number;
+  obstacleGapMultiplier: number;
+  jitterMultiplier: number;
+  reactionMultiplier: number;
+  laneShiftMultiplier: number;
+  doubleObstacleMultiplier: number;
+};
+
 export const obstacleSizes = [
   { width: 1.32, length: 1.22 },
   { width: 0.78, length: 0.78 },
@@ -41,20 +50,42 @@ const patterns = [
   { from: 1000, gap: 33, jitter: 1.5, reaction: 0.36, shift: 0.92, double: 0.91 },
 ] as const;
 
-export function patternAt(distance: number) {
+export function patternAt(distance: number, difficulty?: RunnerDifficultyProfile) {
   for (let index = patterns.length - 1; index > 0; index--) {
-    if (distance >= patterns[index].from) return patterns[index];
+    if (distance >= patterns[index].from) return applyDifficulty(patterns[index], difficulty);
   }
-  return patterns[0];
+  return applyDifficulty(patterns[0], difficulty);
 }
 
-export function speedAt(distance: number) {
+function applyDifficulty<T extends (typeof patterns)[number]>(
+  pattern: T,
+  difficulty?: RunnerDifficultyProfile,
+) {
+  if (!difficulty) return pattern;
+
+  return {
+    ...pattern,
+    gap: pattern.gap * difficulty.obstacleGapMultiplier,
+    jitter: pattern.jitter * difficulty.jitterMultiplier,
+    reaction: pattern.reaction * difficulty.reactionMultiplier,
+    shift: Math.min(1, pattern.shift * difficulty.laneShiftMultiplier),
+    double: Math.min(1, pattern.double * difficulty.doubleObstacleMultiplier),
+  };
+}
+
+export function speedAt(distance: number, difficulty?: RunnerDifficultyProfile) {
+  let speed = runner.maxSpeed;
   for (let index = 1; index < speeds.length; index++) {
     const [end, max] = speeds[index];
     const [start, min] = speeds[index - 1];
-    if (distance <= end) return min + (max - min) * (distance - start) / (end - start);
+    if (distance <= end) {
+      speed = min + (max - min) * (distance - start) / (end - start);
+      break;
+    }
   }
-  return runner.maxSpeed;
+  return difficulty
+    ? Math.min(runner.maxSpeed, speed * difficulty.speedMultiplier)
+    : speed;
 }
 
 export function chaseCamera(aspect: number) {

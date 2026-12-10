@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
@@ -13,17 +13,43 @@ import { useVehicleConfiguration } from '@/vehicles/configuration-store';
 import { vehicleCatalog } from '@/vehicles/vehicle-catalog';
 import type { VehicleId } from '@/vehicles/vehicle-catalog';
 
-import { Action, Hud, Introduction, Overlay, Results, styles } from './adventure-ui.native';
+import {
+  Action,
+  ChapterHud,
+  ChapterResults,
+  Hud,
+  Introduction,
+  Overlay,
+  Results,
+  styles,
+} from './adventure-ui.native';
 import { readRecord, saveRecord, type PersonalRecord } from './record-storage';
 import { useCrashSound } from './runner-audio.native';
 import { runner } from './runner-config';
 import { RunnerScene, type Phase } from './runner-scene.native';
 import { RunnerSimulation } from './runner-simulation';
-import { addCoins } from '@/features/economy/economy-store';
+import {
+  addCoins,
+  retryEconomy,
+  settleStoryRun,
+  useEconomy,
+  type StorySettlementResult,
+} from '@/features/economy/economy-store';
+import {
+  getStoryChapter,
+  storyChapters,
+  type StoryChapter,
+} from '@/features/story/story-catalog';
 
 const emptyStats = { distance: 0, coins: 0 };
 const distanceUpdateMs = 100;
 const exit = () => router.dismissTo('/');
+
+type StoryOutcome = 'collision' | 'coin-shortage' | 'victory';
+
+function createStoryRunId() {
+  return `story-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function createHudStats() {
   let snapshot = emptyStats;
@@ -52,31 +78,201 @@ function LiveHud({ stats, playing, onPause }: {
   return <Hud {...snapshot} onPause={onPause} hint={playing && snapshot.distance < 88} />;
 }
 
+function ChapterLiveHud({ stats, chapter, playing, onPause }: {
+  stats: ReturnType<typeof createHudStats>;
+  chapter: NonNullable<ReturnType<typeof getStoryChapter>>;
+  playing: boolean;
+  onPause: () => void;
+}) {
+  const snapshot = useSyncExternalStore(stats.subscribe, stats.getSnapshot);
+  return (
+    <ChapterHud
+      chapter={chapter}
+      {...snapshot}
+      onPause={onPause}
+      hint={playing && snapshot.distance < 88}
+    />
+  );
+}
+
 export default function AdventureScreen() {
-  const [sim] = useState(() => new RunnerSimulation());
+  const { mode: routeMode, chapterId } = useLocalSearchParams<{
+    mode?: string;
+    chapterId?: string;
+  }>();
+  const storyMode = routeMode === 'story';
+  const storyChapter = storyMode ? getStoryChapter(chapterId) : undefined;
+  const economy = useEconomy();
+  const saved = useVehicleConfiguration();
+  const returnToStory = () => router.dismissTo('/(tabs)/story');
+  const previousChapter = storyChapter
+    ? storyChapters[storyChapter.number - 2]
+    : undefined;
+  const storyLocked = Boolean(
+    storyMode &&
+    storyChapter &&
+    economy.ready &&
+    previousChapter &&
+    !economy.storyProgress.completedChapterIds.includes(previousChapter.id),
+  );
+
+  if (storyMode && !storyChapter) {
+    return (
+      <StoryLaunchGate
+        title="Capítulo no disponible"
+        body="No encontramos esta etapa de la aventura."
+        actionLabel="Volver a Historia"
+        onAction={returnToStory}
+      />
+    );
+  }
+
+  if (storyMode && economy.error) {
+    return (
+      <StoryLaunchGate
+        title="No se pudo cargar el progreso"
+        body={economy.error}
+        actionLabel="Reintentar progreso"
+        onAction={() => {
+          void retryEconomy().catch((cause: unknown) => {
+            console.error('No se pudo reintentar la carga del progreso de Historia.', cause);
+          });
+        }}
+        secondaryLabel="Volver a Historia"
+        onSecondaryAction={returnToStory}
+      />
+    );
+  }
+
+  if (storyMode && (!saved.ready || !economy.ready)) {
+    return (
+      <StoryLaunchGate
+        title="Preparando la aventura"
+        body="Cargando tu vehículo y el progreso guardado."
+        actionLabel="Volver a Historia"
+        onAction={returnToStory}
+        loading
+      />
+    );
+  }
+
+  if (storyLocked) {
+    return (
+      <StoryLaunchGate
+        title="Capítulo bloqueado"
+        body={`Completa el capítulo ${storyChapter?.number ? storyChapter.number - 1 : ''} antes de continuar.`}
+        actionLabel="Volver a Historia"
+        onAction={returnToStory}
+      />
+    );
+  }
+
+  const initialRunVehicle = storyMode && storyChapter
+    ? {
+        id: saved.equippedVehicleId,
+        configuration: { ...saved.configurations[saved.equippedVehicleId] },
+      }
+    : null;
+
+  return (
+    <AdventureRun
+      storyMode={storyMode}
+      storyChapter={storyChapter}
+      initialRunVehicle={initialRunVehicle}
+      saved={saved}
+    />
+  );
+}
+
+function StoryLaunchGate({
+  title,
+  body,
+  actionLabel,
+  onAction,
+  loading = false,
+  secondaryLabel,
+  onSecondaryAction,
+}: {
+  title: string;
+  body: string;
+  actionLabel: string;
+  onAction: () => void;
+  loading?: boolean;
+  secondaryLabel?: string;
+  onSecondaryAction?: () => void;
+}) {
+  const reducedMotion = useReducedMotion();
+  return (
+    <View style={page.root}>
+      <StatusBar style="light" />
+      <Overlay title={title} reducedMotion={reducedMotion}>
+        {loading && !reducedMotion && <ActivityIndicator color="#ffc774" />}
+        <Text style={styles.body} accessibilityLiveRegion="polite">{body}</Text>
+        <Action label={actionLabel} onPress={onAction} primary />
+        {secondaryLabel && onSecondaryAction && (
+          <Action label={secondaryLabel} onPress={onSecondaryAction} />
+        )}
+      </Overlay>
+    </View>
+  );
+}
+
+function AdventureRun({
+  storyMode,
+  storyChapter,
+  initialRunVehicle,
+  saved,
+}: {
+  storyMode: boolean;
+  storyChapter?: StoryChapter;
+  initialRunVehicle: { id: VehicleId; configuration: VehicleConfiguration } | null;
+  saved: ReturnType<typeof useVehicleConfiguration>;
+}) {
+  const [sim] = useState(() => new RunnerSimulation(
+    Math.random,
+    storyChapter
+      ? {
+          kind: 'story',
+          targetDistance: storyChapter.distanceGoal,
+          requiredCoins: storyChapter.coinGoal,
+          difficulty: storyChapter.difficulty,
+        }
+      : { kind: 'infinite' },
+  ));
   const [hudStats] = useState(createHudStats);
-  const [phase, setPhase] = useState<Phase>('intro');
-  const livePhase = useRef<Phase>('intro');
+  const initialPhase: Phase = storyMode ? 'loading' : 'intro';
+  const [phase, setPhase] = useState<Phase>(initialPhase);
+  const livePhase = useRef<Phase>(initialPhase);
   const setStage = useCallback((stage: Phase) => {
     livePhase.current = stage;
     setPhase(stage);
   }, []);
 
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState(storyMode ? 1 : 0);
   const [sceneKey, setSceneKey] = useState(0);
   const [count, setCount] = useState(3);
   const [finalStats, setFinalStats] = useState(emptyStats);
   const [runVehicle, setRunVehicle] = useState<{
     id: VehicleId;
     configuration: VehicleConfiguration;
-  } | null>(null);
+  } | null>(initialRunVehicle);
 
   const [rewardStatus, setRewardStatus] = useState<
     'idle' | 'saving' | 'saved' | 'error'
   >('idle');
+  const [storyOutcome, setStoryOutcome] = useState<StoryOutcome>();
+  const [storySettlementStatus, setStorySettlementStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
+  const [storySettlement, setStorySettlement] = useState<StorySettlementResult>();
 
   const rewardLock = useRef(false);
   const rewardSaved = useRef(false);
+  const storySettlementLock = useRef(false);
+  const storySettlementSaved = useRef(false);
+  const [storyRunId, setStoryRunId] = useState<string | undefined>(
+    () => storyMode ? createStoryRunId() : undefined,
+  );
 
   const [record, setRecord] = useState<PersonalRecord | null>(null);
   const bestDistance = record?.distance ?? 0;
@@ -86,17 +282,22 @@ export default function AdventureScreen() {
   const [active, setActive] = useState(!AppState.currentState || AppState.currentState === 'active');
   const activeRef = useRef(active);
   const introFailed = useRef(false);
-  const saved = useVehicleConfiguration();
   const focused = useIsFocused();
   const vehicleId = runVehicle?.id ?? saved.equippedVehicleId;
   const configuration = runVehicle?.configuration ?? saved.configurations[vehicleId];
   const prepared = useVehicle(saved.ready && focused, vehicleId);
+  const loadFailed = phase === 'loading' && prepared.status === 'error';
+  const displayPhase: Phase = loadFailed ? 'error' : phase;
   const reducedMotion = useReducedMotion();
   const distancePublishedAt = useRef(0);
   const mounted = useRef(false);
   const playCrashSound = useCrashSound();
   const vehicle = prepared.status === 'ready' ? prepared.vehicle : undefined;
   const vehicleName = vehicleCatalog[vehicleId].name;
+  const leave = useCallback(() => {
+    if (storyMode) router.dismissTo('/(tabs)/story');
+    else exit();
+  }, [storyMode]);
 
   useEffect(() => {
     mounted.current = true;
@@ -136,20 +337,22 @@ export default function AdventureScreen() {
           return true;
 
         case 'results':
-          if (rewardLock.current || !rewardSaved.current) {
+          if (storyMode
+            ? storySettlementLock.current || !storySettlementSaved.current
+            : rewardLock.current || !rewardSaved.current) {
             return true;
           }
 
-          exit();
+          leave();
           return true;
         case 'loading':
         case 'paused':
           Alert.alert('¿Salir de la partida?', 'Se perderá el avance de esta partida.', [
-            { text: 'Cancelar', style: 'cancel' }, { text: 'Salir', onPress: exit },
+            { text: 'Cancelar', style: 'cancel' }, { text: 'Salir', onPress: leave },
           ]);
           return true;
         default:
-          exit();
+          leave();
           return true;
       }
     });
@@ -160,7 +363,7 @@ export default function AdventureScreen() {
       backListener.remove();
       if (mounted.current) updateActivity(false);
     };
-  }, [pause]));
+  }, [leave, pause, storyMode]));
 
   useEffect(() => {
     if (phase !== 'countdown' || !active) return;
@@ -174,10 +377,7 @@ export default function AdventureScreen() {
 
   useEffect(() => {
     if (phase !== 'loading' || !active) return;
-    if (prepared.status === 'error') {
-      setStage('error');
-      return;
-    }
+    if (prepared.status === 'error') return;
     const timer = setTimeout(() => setStage('error'), 18000);
     return () => clearTimeout(timer);
   }, [active, phase, prepared.status, setStage]);
@@ -211,6 +411,14 @@ export default function AdventureScreen() {
 
     rewardSaved.current = false;
     setRewardStatus('idle');
+    if (storyMode) {
+      setStoryRunId(createStoryRunId());
+      storySettlementLock.current = false;
+      storySettlementSaved.current = false;
+      setStoryOutcome(undefined);
+      setStorySettlement(undefined);
+      setStorySettlementStatus('idle');
+    }
 
     sim.reset();
     distancePublishedAt.current = 0;
@@ -237,6 +445,16 @@ export default function AdventureScreen() {
     });
   };
 
+  const updateRecord = (finished: PersonalRecord) => {
+    if (finished.distance > bestDistance) {
+      setNewRecord(recordProblem !== 'read');
+      setRecord(finished);
+      persist(finished);
+    } else if (recordProblem) {
+      persist(record);
+    }
+  };
+
   const creditReward = async (coins: number) => {
     if (rewardLock.current || rewardSaved.current) return;
 
@@ -260,6 +478,41 @@ export default function AdventureScreen() {
     }
   };
 
+  const settleStoryResult = async (result: {
+    outcome: StoryOutcome;
+    distance: number;
+    coins: number;
+  }) => {
+    if (storySettlementLock.current || storySettlementSaved.current) return;
+    const runId = storyRunId;
+    if (!storyChapter || !runId) {
+      console.error('No se pudo guardar el resultado: falta el capítulo o el identificador de partida.');
+      setStorySettlementStatus('error');
+      return;
+    }
+
+    storySettlementLock.current = true;
+    setStorySettlementStatus('saving');
+    try {
+      const settlement = await settleStoryRun({
+        runId,
+        chapterId: storyChapter.id,
+        coinsCollected: result.coins,
+        won: result.outcome === 'victory',
+      });
+      storySettlementSaved.current = true;
+      if (mounted.current) {
+        setStorySettlement(settlement);
+        setStorySettlementStatus('saved');
+      }
+    } catch (cause: unknown) {
+      console.error('No se pudo acreditar el resultado del capítulo.', cause);
+      if (mounted.current) setStorySettlementStatus('error');
+    } finally {
+      storySettlementLock.current = false;
+    }
+  };
+
   const tick = () => {
     if (livePhase.current !== 'playing') return;
 
@@ -272,21 +525,29 @@ export default function AdventureScreen() {
       setStage('crash');
       setFinalStats(finished);
 
-      // Acreditar las monedas de la partida.
-      void creditReward(finished.coins);
-
-      // Gestionar el récord personal.
-      if (distance > bestDistance) {
-        setNewRecord(recordProblem !== 'read');
-        setRecord(finished);
-        persist(finished);
-      } else if (recordProblem) {
-        persist(record);
+      if (storyMode) {
+        setStoryOutcome('collision');
+        void settleStoryResult({ outcome: 'collision', ...finished });
+      } else {
+        void creditReward(finished.coins);
       }
+      updateRecord(finished);
 
       void playCrashSound();
       Vibration.vibrate(65);
 
+      return;
+    }
+
+    if (storyMode && sim.finished && storyChapter) {
+      const outcome: StoryOutcome = sim.outcome ?? 'coin-shortage';
+      const distance = Math.floor(sim.distance);
+      const finished = hudStats.publish(distance, coins);
+      setFinalStats(finished);
+      setStoryOutcome(outcome);
+      setStage('results');
+      updateRecord(finished);
+      void settleStoryResult({ outcome, ...finished });
       return;
     }
 
@@ -306,9 +567,13 @@ export default function AdventureScreen() {
   };
 
   const confirm = (restart: boolean) => Alert.alert(
-    restart ? '¿Reiniciar la partida?' : '¿Regresar al garaje?',
+    restart
+      ? '¿Reiniciar la partida?'
+      : storyMode
+        ? '¿Regresar a Historia?'
+        : '¿Regresar al garaje?',
     'Se perderá el avance de esta partida.',
-    [{ text: 'Cancelar', style: 'cancel' }, { text: restart ? 'Reiniciar' : 'Regresar', onPress: restart ? start : exit }],
+    [{ text: 'Cancelar', style: 'cancel' }, { text: restart ? 'Reiniciar' : 'Regresar', onPress: restart ? start : leave }],
   );
   const sceneError = () => {
     if (livePhase.current === 'intro') introFailed.current = true;
@@ -318,10 +583,11 @@ export default function AdventureScreen() {
     <View style={page.root}>
       <StatusBar style="light" />
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {phase !== 'error' && focused && active && (
+        {displayPhase !== 'error' && focused && active && !loadFailed && (
           <SceneBoundary key={sceneKey} fallback={null} onError={sceneError}>
             <RunnerScene vehicle={vehicle} configuration={configuration}
-              sim={sim} phase={phase} livePhase={livePhase} attempt={attempt} active={active && focused} reducedMotion={reducedMotion}
+              scenery={storyMode ? storyChapter?.scenery : undefined}
+              sim={sim} phase={displayPhase} livePhase={livePhase} attempt={attempt} active={active && focused} reducedMotion={reducedMotion}
               onReady={() => {
                 if (livePhase.current === 'loading') setStage(activeRef.current ? 'countdown' : 'paused');
               }}
@@ -329,106 +595,161 @@ export default function AdventureScreen() {
           </SceneBoundary>
         )}
       </View>
-      {phase === 'playing' && <DrivingSurface sim={sim} livePhase={livePhase} />}
+      {displayPhase === 'playing' && <DrivingSurface sim={sim} livePhase={livePhase} />}
 
-      {phase === 'intro' && <Introduction vehicleName={vehicleName} best={bestDistance} ready={recordReady && saved.ready}
-        onStart={start} onExit={exit} />}
-      {(phase === 'playing' || phase === 'countdown') && (
-        <LiveHud stats={hudStats} onPause={pause} playing={phase === 'playing'} />
+      {displayPhase === 'intro' && <Introduction vehicleName={vehicleName} best={bestDistance} ready={recordReady && saved.ready}
+        onStart={start} onExit={leave} />}
+      {(displayPhase === 'playing' || displayPhase === 'countdown') && (
+        storyMode && storyChapter
+          ? <ChapterLiveHud stats={hudStats} chapter={storyChapter}
+              onPause={pause} playing={displayPhase === 'playing'} />
+          : <LiveHud stats={hudStats} onPause={pause} playing={displayPhase === 'playing'} />
       )}
-      {phase === 'countdown' && (
+      {displayPhase === 'countdown' && (
         <View style={styles.countdown} pointerEvents="none">
           <Text style={styles.count} accessibilityLiveRegion="polite">{count || '¡Vamos!'}</Text>
         </View>
       )}
-      {phase === 'loading' && (
-        <Overlay title="Preparando el valle" reducedMotion={reducedMotion}>
-          {!reducedMotion && <ActivityIndicator color="#ffc774" />}
-          <Text style={styles.body} accessibilityLiveRegion="polite">Tu {vehicleName} estará listo en un momento.</Text>
-          <Action label="Regresar al garaje" onPress={() => confirm(false)} />
-        </Overlay>
-      )}
-      {phase === 'error' && (
-        <Overlay title="El valle no pudo cargar" reducedMotion={reducedMotion}>
-          <Action label="Reintentar" onPress={retry} primary />
-          <Action label="Regresar al garaje" onPress={exit} />
-        </Overlay>
-      )}
-      {phase === 'paused' && (
-        <Overlay title="Aventura en pausa" reducedMotion={reducedMotion}>
-          <Action label="Continuar" primary onPress={() => { setCount(2); setStage('countdown'); }} />
-          <Action label="Reiniciar partida" onPress={() => confirm(true)} />
-          <Action label="Regresar al garaje" onPress={() => confirm(false)} />
-        </Overlay>
-      )}
-      {phase === 'crash' && !reducedMotion && <View style={[StyleSheet.absoluteFill, page.impact]} />}
-      {phase === 'results' && (
+      {displayPhase === 'loading' && (
         <Overlay
-          title="¡Fin de la aventura!"
+          title={storyChapter ? `Preparando ${storyChapter.title}` : 'Preparando el valle'}
           reducedMotion={reducedMotion}
         >
-          <Results
-            {...finalStats}
-            best={bestDistance}
-            newRecord={newRecord}
-            reducedMotion={reducedMotion}
+          {!reducedMotion && <ActivityIndicator color="#ffc774" />}
+          <Text style={styles.body} accessibilityLiveRegion="polite">
+            Tu {vehicleName} estará listo en un momento.
+          </Text>
+          <Action
+            label={storyMode ? 'Regresar a Historia' : 'Regresar al garaje'}
+            onPress={() => confirm(false)}
           />
-
-          {rewardStatus === 'saving' && (
-            <Text style={styles.body}>
-              Guardando tus monedas...
-            </Text>
-          )}
-
-          {rewardStatus === 'saved' && finalStats.coins > 0 && (
-            <Text style={page.rewardSuccess}>
-              +{finalStats.coins} monedas agregadas a tu saldo
-            </Text>
-          )}
-
-          {rewardStatus === 'error' && (
-            <>
-              <Text style={page.rewardError}>
-                No se pudieron guardar tus monedas.
-              </Text>
-
-              <Action
-                label="Reintentar guardar monedas"
-                onPress={() => {
-                  void creditReward(finalStats.coins);
-                }}
-              />
-            </>
-          )}
-
-          {recordProblem === 'write' && (
-            <Action
-              label="Reintentar guardar récord"
-              onPress={() => persist(record)}
-            />
-          )}
-
-          {recordProblem === 'read' && (
-            <Text style={styles.body}>
-              El récord guardado no está disponible.
-            </Text>
-          )}
-
-          {rewardStatus === 'saved' && (
-            <>
-              <Action
-                label="Volver a jugar"
-                onPress={start}
-                primary
-              />
-
-              <Action
-                label="Regresar al garaje"
-                onPress={exit}
-              />
-            </>
-          )}
         </Overlay>
+      )}
+      {displayPhase === 'error' && (
+        <Overlay
+          title="La aventura no pudo cargar"
+          reducedMotion={reducedMotion}
+        >
+          <Action label="Reintentar" onPress={retry} primary />
+          <Action
+            label={storyMode ? 'Regresar a Historia' : 'Regresar al garaje'}
+            onPress={leave}
+          />
+        </Overlay>
+      )}
+      {displayPhase === 'paused' && (
+        <Overlay title={storyChapter ? 'Capítulo en pausa' : 'Aventura en pausa'} reducedMotion={reducedMotion}>
+          <Action label="Continuar" primary onPress={() => { setCount(2); setStage('countdown'); }} />
+          <Action label="Reiniciar partida" onPress={() => confirm(true)} />
+          <Action
+            label={storyMode ? 'Regresar a Historia' : 'Regresar al garaje'}
+            onPress={() => confirm(false)}
+          />
+        </Overlay>
+      )}
+      {displayPhase === 'crash' && !reducedMotion && <View style={[StyleSheet.absoluteFill, page.impact]} />}
+      {displayPhase === 'results' && (
+        storyMode && storyChapter && storyOutcome
+          ? (
+            <Overlay
+              title={storyOutcome === 'victory'
+                ? (storyChapter.number === storyChapters.length
+                  ? '¡Destino alcanzado!'
+                  : '¡Capítulo superado!')
+                : storyOutcome === 'coin-shortage'
+                  ? 'Casi lo logras'
+                  : 'Fin de la aventura'}
+              reducedMotion={reducedMotion}
+            >
+              <ChapterResults
+                chapter={storyChapter}
+                outcome={storyOutcome}
+                distance={finalStats.distance}
+                coins={finalStats.coins}
+                personalBest={bestDistance}
+                newRecord={newRecord}
+                reducedMotion={reducedMotion}
+                settlement={storySettlement}
+                settlementStatus={storySettlementStatus === 'saved'
+                  ? 'saved'
+                  : storySettlementStatus === 'error'
+                    ? 'error'
+                    : 'saving'}
+                onRetrySettlement={() => {
+                  void settleStoryResult({
+                    outcome: storyOutcome,
+                    ...finalStats,
+                  });
+                }}
+                onRetry={start}
+                onNextChapter={() => {
+                  const nextChapter = storyChapters[storyChapter.number];
+                  if (nextChapter) {
+                    router.replace({
+                      pathname: '/story-chapter',
+                      params: { chapterId: nextChapter.id },
+                    });
+                  }
+                }}
+                onReturn={leave}
+                hasNextChapter={storyChapter.number < storyChapters.length}
+                campaignComplete={
+                  storyChapter.number === storyChapters.length &&
+                  storyOutcome === 'victory'
+                }
+              />
+              {recordProblem === 'write' && (
+                <Action label="Reintentar guardar récord" onPress={() => persist(record)} />
+              )}
+              {recordProblem === 'read' && (
+                <Text style={styles.body}>El récord personal no está disponible.</Text>
+              )}
+            </Overlay>
+          )
+          : (
+            <Overlay title="¡Fin de la aventura!" reducedMotion={reducedMotion}>
+              <Results
+                {...finalStats}
+                best={bestDistance}
+                newRecord={newRecord}
+                reducedMotion={reducedMotion}
+              />
+
+              {rewardStatus === 'saving' && (
+                <Text style={styles.body}>Guardando tus monedas...</Text>
+              )}
+
+              {rewardStatus === 'saved' && finalStats.coins > 0 && (
+                <Text style={page.rewardSuccess}>
+                  +{finalStats.coins} monedas agregadas a tu saldo
+                </Text>
+              )}
+
+              {rewardStatus === 'error' && (
+                <>
+                  <Text style={page.rewardError}>No se pudieron guardar tus monedas.</Text>
+                  <Action
+                    label="Reintentar guardar monedas"
+                    onPress={() => { void creditReward(finalStats.coins); }}
+                  />
+                </>
+              )}
+
+              {recordProblem === 'write' && (
+                <Action label="Reintentar guardar récord" onPress={() => persist(record)} />
+              )}
+              {recordProblem === 'read' && (
+                <Text style={styles.body}>El récord guardado no está disponible.</Text>
+              )}
+
+              {rewardStatus === 'saved' && (
+                <>
+                  <Action label="Volver a jugar" onPress={start} primary />
+                  <Action label="Regresar al garaje" onPress={leave} />
+                </>
+              )}
+            </Overlay>
+          )
       )}
     </View>
   );

@@ -8,6 +8,7 @@ import type { VehicleConfiguration } from '@/vehicles/configuration';
 import { createRoadItems } from './road-items';
 import { createRunnerCar } from './runner-car';
 import { chaseCamera } from './runner-config';
+import type { SceneryProfile } from './scenery-profiles';
 import type { RunnerSimulation } from './runner-simulation';
 import { createValley } from './valley';
 
@@ -17,6 +18,7 @@ type Props = {
   vehicle?: Vehicle;
   configuration: VehicleConfiguration;
   sim: RunnerSimulation;
+  scenery?: SceneryProfile;
   phase: Phase;
   livePhase: RefObject<Phase>;
   attempt: number;
@@ -28,10 +30,9 @@ type Props = {
 };
 
 const cameraConfig = { near: 0.17, far: 330 };
-const fog = new Fog('#e4a47d', 46, 166);
 
-function Scenery({ vehicle, configuration, sim, phase, livePhase, attempt, reducedMotion, active, onReady, onTick, onError }: Props) {
-  const valley = useMemo(createValley, []);
+function Scenery({ vehicle, configuration, sim, scenery, phase, livePhase, attempt, reducedMotion, active, onReady, onTick, onError }: Props) {
+  const valley = useMemo(() => createValley(scenery), [scenery]);
   const items = useMemo(() => createRoadItems(sim), [sim]);
   const car = useMemo(() => vehicle && createRunnerCar(vehicle), [vehicle]);
   const shadow = useRef<Mesh>(null);
@@ -116,12 +117,33 @@ function Scenery({ vehicle, configuration, sim, phase, livePhase, attempt, reduc
 }
 
 export function RunnerScene(props: Props) {
+  const fog = useMemo(
+    () => new Fog(
+      props.scenery?.fogColor ?? '#e4a47d',
+      props.scenery?.fogNear ?? 46,
+      props.scenery?.fogFar ?? 166,
+    ),
+    [props.scenery],
+  );
+
   return (
     <Canvas frameloop={!props.active ? 'never' : props.phase === 'playing' ? 'always' : 'demand'} camera={cameraConfig}>
       <primitive object={fog} attach="fog" />
-      <hemisphereLight args={['#ffdab3', '#987a86', 1.65]} />
-      <directionalLight position={[-13, 12, -27]} intensity={2.25} color="#ffd093" />
-      <directionalLight position={[4, 6, 8]} intensity={0.85} color="#d0dcff" />
+      <hemisphereLight args={[
+        props.scenery?.ambientSky ?? '#ffdab3',
+        props.scenery?.ambientGround ?? '#987a86',
+        props.scenery?.ambientIntensity ?? 1.65,
+      ]} />
+      <directionalLight
+        position={[-13, 12, -27]}
+        intensity={props.scenery?.keyLightIntensity ?? 2.25}
+        color={props.scenery?.keyLight ?? '#ffd093'}
+      />
+      <directionalLight
+        position={[4, 6, 8]}
+        intensity={0.85}
+        color={props.scenery?.fillLight ?? '#d0dcff'}
+      />
       <Scenery {...props} />
     </Canvas>
   );

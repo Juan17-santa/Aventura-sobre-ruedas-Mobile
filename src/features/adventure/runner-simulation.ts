@@ -1,9 +1,26 @@
-import { lanes, obstacleSizes, patternAt, runner, speedAt, type Lane } from './runner-config';
+import {
+  lanes,
+  obstacleSizes,
+  patternAt,
+  runner,
+  speedAt,
+  type Lane,
+  type RunnerDifficultyProfile,
+} from './runner-config';
 
 export const obstaclePoolSize = 24;
 export const coinPoolSize = 48;
 type Item = { x: number; distance: number; active: boolean };
 type Obstacle = Item & { kind: 0 | 1 | 2 };
+export type RunnerMode =
+  | { kind: 'infinite' }
+  | {
+      kind: 'story';
+      targetDistance: number;
+      requiredCoins: number;
+      difficulty: RunnerDifficultyProfile;
+    };
+
 const clearance = runner.carLength + Math.max(...obstacleSizes.map(({ length }) => length));
 
 function take<T extends Item>(pool: T[], lane: Lane, distance: number) {
@@ -28,6 +45,8 @@ export class RunnerSimulation {
   x = 0;
   steering = 0;
   crashed = false;
+  finished = false;
+  outcome: 'victory' | 'coin-shortage' | null = null;
   private lane: Lane = 0;
   private laneStart = 0;
   private laneElapsed: number = runner.laneSeconds;
@@ -37,7 +56,10 @@ export class RunnerSimulation {
   private row = 0;
   private accumulator = 0;
 
-  constructor(private readonly random = Math.random) {
+  constructor(
+    private readonly random = Math.random,
+    readonly mode: RunnerMode = { kind: 'infinite' },
+  ) {
     this.reset();
   }
 
@@ -47,6 +69,8 @@ export class RunnerSimulation {
     this.laneStart = 0;
     this.laneElapsed = this.laneDuration = runner.laneSeconds;
     this.crashed = false;
+    this.finished = false;
+    this.outcome = null;
     this.nextRow = runner.firstObstacle;
     for (const item of this.obstacles) item.active = false;
     for (const item of this.coins) item.active = false;
@@ -56,7 +80,7 @@ export class RunnerSimulation {
 
   steer(direction: -1 | 1) {
     const lane = Math.max(-1, Math.min(1, this.lane + direction)) as Lane;
-    if (this.crashed || lane === this.lane) return;
+    if (this.finished || lane === this.lane) return;
     this.lane = lane;
     this.laneStart = this.x;
     this.laneElapsed = 0;
@@ -65,7 +89,7 @@ export class RunnerSimulation {
 
   advance(delta: number) {
     this.accumulator += Math.min(delta, runner.maxFrame);
-    while (this.accumulator >= runner.step && !this.crashed) {
+    while (this.accumulator >= runner.step && !this.finished) {
       this.accumulator -= runner.step;
       this.step();
     }
@@ -78,7 +102,8 @@ export class RunnerSimulation {
   private fillRoad() {
     while (this.nextRow - this.distance <= runner.spawnAhead) {
       const distance = this.nextRow;
-      const pattern = patternAt(distance);
+      const difficulty = this.mode.kind === 'story' ? this.mode.difficulty : undefined;
+      const pattern = patternAt(distance, difficulty);
       const previous = this.openLane;
       if (this.random() < pattern.shift) {
         const offset = this.random() < 0.5 ? -1 : 1;
@@ -96,7 +121,7 @@ export class RunnerSimulation {
       // Bound the speed over the safety window, even while crossing a speed threshold.
       const crossingTime = 2 * runner.laneSeconds + pattern.reaction;
       const safetyHorizon = distance + clearance + runner.maxSpeed * crossingTime;
-      const safeGap = clearance + speedAt(safetyHorizon) * crossingTime;
+      const safeGap = clearance + speedAt(safetyHorizon, difficulty) * crossingTime;
       this.nextRow += Math.max(safeGap, pattern.gap) + this.random() * pattern.jitter;
       this.row++;
     }
@@ -112,7 +137,11 @@ export class RunnerSimulation {
     this.x = this.laneStart + (target - this.laneStart) * eased;
     const nominalMove = runner.laneWidth * runner.step / runner.laneSeconds;
     this.steering += ((this.x - oldX) / nominalMove - this.steering) * 0.13;
-    this.distance += speedAt(oldDistance) * runner.step;
+    const difficulty = this.mode.kind === 'story' ? this.mode.difficulty : undefined;
+    const nextDistance = oldDistance + speedAt(oldDistance, difficulty) * runner.step;
+    this.distance = this.mode.kind === 'story'
+      ? Math.min(this.mode.targetDistance, nextDistance)
+      : nextDistance;
 
     let hit = 2;
     for (const obstacle of this.obstacles) {
@@ -137,8 +166,16 @@ export class RunnerSimulation {
       this.distance = oldDistance + (this.distance - oldDistance) * hit;
       this.x = oldX + (this.x - oldX) * hit;
       this.crashed = true;
+      this.finished = true;
       return;
     }
+
+    if (this.mode.kind === 'story' && this.distance >= this.mode.targetDistance) {
+      this.finished = true;
+      this.outcome = this.collected >= this.mode.requiredCoins ? 'victory' : 'coin-shortage';
+      return;
+    }
+
     this.fillRoad();
   }
 

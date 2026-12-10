@@ -42,6 +42,14 @@ export default function RootLayout() {
               gestureEnabled: false,
             }}
           />
+
+          <Stack.Screen
+            name="story-chapter"
+            options={{
+              title: 'Capítulo',
+              animation: 'fade',
+            }}
+          />
         </Stack>
       </GarageLoadingProvider>
     </GestureHandlerRootView>
