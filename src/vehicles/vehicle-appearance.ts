@@ -3,6 +3,8 @@ import { Color, Mesh, MeshStandardMaterial, type Object3D } from 'three';
 import { paints, rims, type VehicleConfiguration } from './configuration';
 import { createRearLights } from './rear-lights';
 
+import type { VehicleId } from './vehicle-catalog';
+
 const body = new Set(['root16', 'root10', 'root3', 'root20']);
 const trim = new Set(['root1', 'root6', 'root13']);
 // The window atlas includes painted pillars and borders alongside the neutral glass.
@@ -49,8 +51,8 @@ function createMaskedMaterial(source: MeshStandardMaterial, part: 'body' | 'trim
           float frontLip = smoothstep(0.64, 0.79, z) * smoothstep(0.014, 0.032, tone);
           float mask = paintPixels * (1.0 - max(frontRecess, rearGrille));
           ${part === 'undertray'
-            ? 'mask *= max(frontLip, max(smoothstep(0.325, 0.362, x), smoothstep(0.875, 0.929, abs(z))));'
-            : part === 'trim' ? 'mask *= max(frontLip, smoothstep(0.151, 0.191, y));' : ''}
+          ? 'mask *= max(frontLip, max(smoothstep(0.325, 0.362, x), smoothstep(0.875, 0.929, abs(z))));'
+          : part === 'trim' ? 'mask *= max(frontLip, smoothstep(0.151, 0.191, y));' : ''}
           vec3 tintColor = workshopTint * clamp(pow(tone / 0.16, 0.47), 0.24, 1.16);
         `}
         ${part !== 'rim' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(tone), sqrt(mask) * (1.0 - mask));' : ''}
@@ -61,8 +63,23 @@ function createMaskedMaterial(source: MeshStandardMaterial, part: 'body' | 'trim
   return { material, tint: tint.value };
 }
 
-export function createVehicleAppearance(scene: Object3D) {
+export function createVehicleAppearance(
+  scene: Object3D,
+  vehicleId: VehicleId = 'sports',
+) {
   const instance = scene.clone();
+
+  if (vehicleId !== 'sports') {
+    return {
+      instance,
+      update(_config: VehicleConfiguration) {
+        // Personalización pendiente para este vehículo.
+      },
+      dispose() {
+        // Los recursos originales pertenecen al cargador.
+      },
+    };
+  }
   const surfaces: ({ mesh: Mesh; source: MeshStandardMaterial; isRim: boolean } & ReturnType<typeof createMaskedMaterial>)[] = [];
 
   instance.traverse((object) => {

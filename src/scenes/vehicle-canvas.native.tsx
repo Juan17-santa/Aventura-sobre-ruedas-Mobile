@@ -86,7 +86,11 @@ export function VehicleInstance({
 }) {
   const group = useRef<Group>(null);
   const invalidate = useThree((state) => state.invalidate);
-  const appearance = useMemo(() => createVehicleAppearance(vehicle.scene), [vehicle]);
+  const appearance = useMemo(
+    () => createVehicleAppearance(vehicle.scene, vehicle.id),
+    [vehicle],
+  );
+
   useLayoutEffect(() => {
     appearance.update(configuration);
     invalidate();
@@ -109,7 +113,7 @@ export function VehicleInstance({
   return (
     <group ref={group} rotation={[0, rotation, 0]}>
       {shadow && (
-          <>
+        <>
           {[0.58, 0.52, 0.46, 0.40, 0.34].map((size, index) => (
             <mesh
               key={size}

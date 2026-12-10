@@ -1,5 +1,7 @@
+import { defaultVehicleId, type VehicleId } from './vehicle-catalog';
+
 export const paints = [
-  { id: 'original', label: 'Rojo (original)', color: '#a82d2c' },
+  { id: 'original', label: 'Original', color: '#a82d2c' },
   { id: 'blue', label: 'Azul', color: '#3899ff' },
   { id: 'green', label: 'Verde', color: '#3bbb89' },
   { id: 'white', label: 'Blanco', color: '#e9edf3' },
@@ -18,20 +20,117 @@ export type VehicleConfiguration = {
   rims: (typeof rims)[number]['id'];
 };
 
-export const originalConfiguration: VehicleConfiguration = {
-  paint: 'original', rims: 'original',
+export type VehicleConfigurations = Record<
+  VehicleId,
+  VehicleConfiguration
+>;
+
+export type GarageConfiguration = {
+  version: 3;
+  equippedVehicleId: VehicleId;
+  configurations: VehicleConfigurations;
 };
 
-export function decodeConfiguration(raw: string | null): VehicleConfiguration {
-  if (!raw) return originalConfiguration;
-  const data: unknown = JSON.parse(raw);
-  if (!data || typeof data !== 'object' || !('version' in data) || (data.version !== 1 && data.version !== 2) ||
-      !('configuration' in data) || !data.configuration || typeof data.configuration !== 'object') {
-    return originalConfiguration;
+export const originalConfiguration: VehicleConfiguration = {
+  paint: 'original',
+  rims: 'original',
+};
+
+export const originalVehicleConfigurations: VehicleConfigurations = {
+  sports: { ...originalConfiguration },
+  explorer: { ...originalConfiguration },
+  messenger: { ...originalConfiguration },
+};
+
+export const originalGarageConfiguration: GarageConfiguration = {
+  version: 3,
+  equippedVehicleId: defaultVehicleId,
+  configurations: originalVehicleConfigurations,
+};
+
+function isVehicleId(value: unknown): value is VehicleId {
+  return (
+    value === 'sports' ||
+    value === 'explorer' ||
+    value === 'messenger'
+  );
+}
+
+function decodeVehicleConfiguration(
+  data: unknown,
+): VehicleConfiguration {
+  if (!data || typeof data !== 'object') {
+    return { ...originalConfiguration };
   }
-  const value = data.configuration as Record<string, unknown>;
+
+  const value = data as Record<string, unknown>;
+
   return {
-    paint: paints.find((option) => option.id === value.paint)?.id ?? 'original',
-    rims: rims.find((option) => option.id === value.rims)?.id ?? 'original',
+    paint:
+      paints.find((option) => option.id === value.paint)?.id ??
+      'original',
+
+    rims:
+      rims.find((option) => option.id === value.rims)?.id ??
+      'original',
   };
+}
+
+export function decodeGarageConfiguration(
+  raw: string | null,
+): GarageConfiguration {
+  if (!raw) return originalGarageConfiguration;
+
+  const data: unknown = JSON.parse(raw);
+
+  if (!data || typeof data !== 'object') {
+    return originalGarageConfiguration;
+  }
+
+  const value = data as Record<string, unknown>;
+
+  // Migrar configuraciones anteriores del Deportivo.
+  if (value.version === 1 || value.version === 2) {
+    return {
+      version: 3,
+      equippedVehicleId: defaultVehicleId,
+      configurations: {
+        ...originalVehicleConfigurations,
+        sports: decodeVehicleConfiguration(value.configuration),
+      },
+    };
+  }
+
+  if (value.version !== 3) {
+    return originalGarageConfiguration;
+  }
+
+  const configurations =
+    value.configurations &&
+      typeof value.configurations === 'object'
+      ? (value.configurations as Record<string, unknown>)
+      : {};
+
+  return {
+    version: 3,
+
+    equippedVehicleId: isVehicleId(value.equippedVehicleId)
+      ? value.equippedVehicleId
+      : defaultVehicleId,
+
+    configurations: {
+      sports: decodeVehicleConfiguration(configurations.sports),
+      explorer: decodeVehicleConfiguration(configurations.explorer),
+      messenger: decodeVehicleConfiguration(configurations.messenger),
+    },
+  };
+}
+
+// Compatibilidad con el sistema anterior.
+export function decodeConfiguration(
+  raw: string | null,
+): VehicleConfiguration {
+  const garage = decodeGarageConfiguration(raw);
+
+  return garage.configurations[garage.equippedVehicleId];
 }

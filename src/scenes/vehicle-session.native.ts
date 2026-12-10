@@ -1,51 +1,155 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-import { loadVehicle, type VehicleStage } from './load-vehicle.native';
+import {
+  defaultVehicleId,
+  type VehicleId,
+} from '@/vehicles/vehicle-catalog';
+
+import {
+  disposeVehicle,
+  loadVehicle,
+  type VehicleStage,
+} from './load-vehicle.native';
 
 export type Vehicle = Awaited<ReturnType<typeof loadVehicle>>;
+
 type VehicleState =
   | { status: 'idle' }
-  | { status: 'loading'; stage: VehicleStage }
-  | { status: 'ready'; vehicle: Vehicle }
-  | { status: 'error'; message: string };
+  | {
+    status: 'loading';
+    vehicleId: VehicleId;
+    stage: VehicleStage;
+  }
+  | {
+    status: 'ready';
+    vehicleId: VehicleId;
+    vehicle: Vehicle;
+  }
+  | {
+    status: 'error';
+    vehicleId: VehicleId;
+    message: string;
+  };
 
 let state: VehicleState = { status: 'idle' };
+let requestId = 0;
+
 const listeners = new Set<() => void>();
 
 function publish(next: VehicleState) {
   state = next;
-  for (const listener of listeners) listener();
+
+  for (const listener of listeners) {
+    listener();
+  }
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function getSnapshot() {
   return state;
 }
 
-export function prepareVehicle() {
-  if (state.status === 'loading' || state.status === 'ready') return;
+export function prepareVehicle(
+  vehicleId: VehicleId = defaultVehicleId,
+) {
+  if (
+    (state.status === 'loading' || state.status === 'ready') &&
+    state.vehicleId === vehicleId
+  ) {
+    return;
+  }
 
-  void loadVehicle((stage) => publish({ status: 'loading', stage })).then(
+  const currentRequest = ++requestId;
+
+  const previousVehicle =
+    state.status === 'ready' ? state.vehicle : undefined;
+
+  publish({
+    status: 'loading',
+    vehicleId,
+    stage: 'asset',
+  });
+
+  void loadVehicle(vehicleId, (stage) => {
+    if (currentRequest !== requestId) return;
+
+    publish({
+      status: 'loading',
+      vehicleId,
+      stage,
+    });
+  }).then(
     (vehicle) => {
-      publish({ status: 'ready', vehicle });
+      if (previousVehicle) {
+        disposeVehicle(previousVehicle.scene);
+      }
+
+      if (currentRequest !== requestId) {
+        disposeVehicle(vehicle.scene);
+        return;
+      }
+
+      publish({
+        status: 'ready',
+        vehicleId,
+        vehicle,
+      });
     },
-    (cause: unknown) => publish({
-      status: 'error',
-      message: cause instanceof Error ? cause.message : 'No se pudo preparar el vehículo.',
-    }),
+    (cause: unknown) => {
+      if (previousVehicle) {
+        disposeVehicle(previousVehicle.scene);
+      }
+
+      if (currentRequest !== requestId) return;
+
+      publish({
+        status: 'error',
+        vehicleId,
+        message:
+          cause instanceof Error
+            ? cause.message
+            : 'No se pudo preparar el vehículo.',
+      });
+    },
   );
 }
 
-export function useVehicle(enabled = true) {
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot);
+const idleState: VehicleState = { status: 'idle' };
+
+export function useVehicle(
+  enabled = true,
+  vehicleId: VehicleId = defaultVehicleId,
+) {
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+  );
 
   useEffect(() => {
-    if (enabled && state.status === 'idle') prepareVehicle();
-  }, [enabled]);
+    if (!enabled) return;
+
+    if (
+      state.status === 'idle' ||
+      state.vehicleId !== vehicleId
+    ) {
+      prepareVehicle(vehicleId);
+    }
+  }, [enabled, vehicleId]);
+
+  if (
+    !enabled ||
+    snapshot.status === 'idle' ||
+    snapshot.vehicleId !== vehicleId
+  ) {
+    return idleState;
+  }
 
   return snapshot;
 }

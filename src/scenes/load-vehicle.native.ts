@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { Box3, Mesh, MeshStandardMaterial, Sphere, Texture } from 'three';
 import type { BufferGeometry, Material, Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-const vehicleAsset: number = require('@/assets/models/vehicles/sports-car/sports-car-mobile.glb');
+import { vehicleCatalog, type VehicleId, } from '@/vehicles/vehicle-catalog';
 
 function getResources(scene: Object3D) {
   const geometries = new Set<BufferGeometry>();
@@ -19,7 +19,7 @@ function getResources(scene: Object3D) {
   return { geometries, materials };
 }
 
-function disposeVehicle(scene: Object3D) {
+export function disposeVehicle(scene: Object3D) {
   const { geometries, materials } = getResources(scene);
   const textures = new Set<Texture>();
   for (const material of materials) {
@@ -34,7 +34,12 @@ function disposeVehicle(scene: Object3D) {
 
 export type VehicleStage = 'asset' | 'read' | 'parse' | 'textures';
 
-export async function loadVehicle(onStage: (stage: VehicleStage) => void) {
+export async function loadVehicle(
+
+  vehicleId: VehicleId,
+  onStage: (stage: VehicleStage) => void,
+) {
+  const vehicleAsset = vehicleCatalog[vehicleId].asset;
   const startedAt = performance.now();
   onStage('asset');
   const asset = await Asset.fromModule(vehicleAsset).downloadAsync();
@@ -87,10 +92,17 @@ export async function loadVehicle(onStage: (stage: VehicleStage) => void) {
   }
 
   return {
+    id: vehicleId,
     scene,
     box,
     bounds,
-    timings: { assetMs, readMs, glbMs, textureMs: textureEnd - textureStart, preparationMs: performance.now() - startedAt },
+    timings: {
+      assetMs,
+      readMs,
+      glbMs,
+      textureMs: textureEnd - textureStart,
+      preparationMs: performance.now() - startedAt,
+    },
   };
 }
 
