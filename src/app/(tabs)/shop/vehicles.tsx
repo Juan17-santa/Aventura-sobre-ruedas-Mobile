@@ -1,9 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import Animated, {
+    useAnimatedScrollHandler,
+    useSharedValue,
+} from 'react-native-reanimated';
 import {
     addCoins,
     purchaseItem,
@@ -12,6 +16,7 @@ import {
 import { useRef, useState } from 'react';
 
 import { vehicleList, type VehicleDefinition, } from '@/vehicles/vehicle-catalog';
+import ShopStickyHeader from '@/features/shop/components/shop-sticky-header';
 
 const backdrop: number = require(
     '@/assets/images/industrial-garage.jpg'
@@ -154,6 +159,10 @@ function ShopVehicleCard({
 
 export default function ShopScreen() {
     const { balance, ownedItems, ready, error } = useEconomy();
+    const scrollY = useSharedValue(0);
+    const scrollHandler = useAnimatedScrollHandler((event) => {
+        scrollY.value = event.contentOffset.y;
+    });
 
     const [purchasing, setPurchasing] = useState(false);
     const purchaseLock = useRef(false);
@@ -249,10 +258,7 @@ export default function ShopScreen() {
                 style={styles.safe}
                 edges={['top', 'left', 'right']}
             >
-                <ScrollView
-                    contentContainerStyle={styles.content}
-                    showsVerticalScrollIndicator={false}
-                >
+                <ShopStickyHeader scrollY={scrollY}>
                     <View style={styles.header}>
                         <View style={styles.headerTitle}>
                             <Pressable
@@ -298,7 +304,15 @@ export default function ShopScreen() {
                             </Text>
                         </View>
                     </View>
+                </ShopStickyHeader>
 
+                <Animated.ScrollView
+                    style={styles.scroll}
+                    onScroll={scrollHandler}
+                    scrollEventThrottle={16}
+                    contentContainerStyle={styles.content}
+                    showsVerticalScrollIndicator={false}
+                >
                     {/* BOTÓN TEMPORAL DE DESARROLLO */}
                     {/* BOTÓN TEMPORAL DE DESARROLLO */}
                     {/* BOTÓN TEMPORAL DE DESARROLLO */}
@@ -321,10 +335,6 @@ export default function ShopScreen() {
                             </Text>
                         </Pressable>
                     )}
-
-                    <Text style={styles.subtitle}>
-                        Desbloquea nuevos compañeros para tus aventuras.
-                    </Text>
 
                     <Text style={styles.subtitle}>
                         Desbloquea nuevos compañeros para tus aventuras.
@@ -372,7 +382,7 @@ export default function ShopScreen() {
                             para desbloquear nuevos vehículos.
                         </Text>
                     </View>
-                </ScrollView>
+                </Animated.ScrollView>
             </SafeAreaView>
         </View>
     );
@@ -393,9 +403,11 @@ const styles = StyleSheet.create({
     content: {
         flexGrow: 1,
         paddingHorizontal: 18,
-        paddingTop: 14,
         paddingBottom: 20,
         gap: 16,
+    },
+    scroll: {
+        flex: 1,
     },
     header: {
         flexDirection: 'row',

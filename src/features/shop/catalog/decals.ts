@@ -1,0 +1,66 @@
+import type { ShopCatalogItem } from './shop-types';
+
+export const decalItems: readonly ShopCatalogItem[] = [
+    {
+        id: 'decals:sport-stripes',
+        category: 'decals',
+        name: 'Franjas deportivas',
+        description: 'Líneas gráficas de estilo deportivo.',
+        price: 200,
+        initiallyAvailable: true,
+        visual: { type: 'icon', name: 'remove-outline', color: '#e87568' },
+    },
+    {
+        id: 'decals:star-trail',
+        category: 'decals',
+        name: 'Rastro de estrellas',
+        description: 'Estrellas decorativas en una composición ligera.',
+        price: 350,
+        initiallyAvailable: true,
+        visual: {
+            type: 'icon',
+            name: 'sparkles-outline',
+            color: '#ec8989',
+        },
+    },
+    {
+        id: 'decals:classic-star',
+        category: 'decals',
+        name: 'Estrella clásica',
+        description: 'Un emblema sencillo con forma de estrella.',
+        price: 250,
+        initiallyAvailable: true,
+        visual: {
+            type: 'icon',
+            name: 'star-outline',
+            color: '#ffc774',
+        },
+    },
+    {
+        id: 'decals:electric-bolt',
+        category: 'decals',
+        name: 'Rayo eléctrico',
+        description: 'Gráfico de rayo para un toque energético.',
+        price: 300,
+        initiallyAvailable: true,
+        visual: { type: 'icon', name: 'flash-outline', color: '#83c8ff' },
+    },
+    {
+        id: 'decals:flames',
+        category: 'decals',
+        name: 'Llamas',
+        description: 'Silueta gráfica de llamas estilizadas.',
+        price: 450,
+        initiallyAvailable: true,
+        visual: { type: 'icon', name: 'flame-outline', color: '#f58a48' },
+    },
+    {
+        id: 'decals:competition-design',
+        category: 'decals',
+        name: 'Diseño de competición',
+        description: 'Composición inspirada en los autos de carrera.',
+        price: 600,
+        initiallyAvailable: true,
+        visual: { type: 'icon', name: 'flag-outline', color: '#e8d16f' },
+    },
+];

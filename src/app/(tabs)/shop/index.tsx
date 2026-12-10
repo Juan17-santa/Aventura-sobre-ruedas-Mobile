@@ -1,121 +1,56 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import Animated, {
+    useAnimatedScrollHandler,
+    useSharedValue,
+} from 'react-native-reanimated';
 import {
     Pressable,
-    ScrollView,
     StyleSheet,
     Text,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEconomy } from '@/features/economy/economy-store';
+import type { ShopCategory } from '@/features/economy/economy-types';
+import {
+    hasAvailableItems,
+    shopCategories,
+    type ShopCategoryDefinition,
+} from '@/features/shop/catalog/shop-catalog';
+import ShopStickyHeader from '@/features/shop/components/shop-sticky-header';
 
 const backdrop = require('@/assets/images/industrial-garage.jpg');
 
-type ShopCategory = {
-    id: string;
-    name: string;
-    description: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    color: string;
-    available: boolean;
+const categoryRoutes: Record<ShopCategory, Href> = {
+    vehicles: '/(tabs)/shop/vehicles',
+    'body-colors': '/(tabs)/shop/body-colors',
+    'paint-finishes': '/(tabs)/shop/paint-finishes',
+    rims: '/(tabs)/shop/rims',
+    'rim-colors': '/(tabs)/shop/rim-colors',
+    'window-tints': '/(tabs)/shop/window-tints',
+    decals: '/(tabs)/shop/decals',
+    lights: '/(tabs)/shop/lights',
+    accessories: '/(tabs)/shop/accessories',
 };
-
-const categories: ShopCategory[] = [
-    {
-        id: 'vehicles',
-        name: 'Vehículos',
-        description: 'Desbloquea nuevos compañeros de aventura.',
-        icon: 'car-sport-outline',
-        color: '#ffc774',
-        available: true,
-    },
-    {
-        id: 'body-colors',
-        name: 'Colores de carrocería',
-        description: 'Encuentra el color perfecto para tu vehículo.',
-        icon: 'color-palette-outline',
-        color: '#79b8f2',
-        available: false,
-    },
-    {
-        id: 'paint-finishes',
-        name: 'Acabados de pintura',
-        description: 'Dale un acabado único a tu carro.',
-        icon: 'brush-outline',
-        color: '#c3a4ed',
-        available: false,
-    },
-    {
-        id: 'rims',
-        name: 'Diseños de rines',
-        description: 'Renueva el estilo de tus ruedas.',
-        icon: 'disc-outline',
-        color: '#cbd5e1',
-        available: false,
-    },
-    {
-        id: 'rim-colors',
-        name: 'Colores de rines',
-        description: 'Personaliza hasta el último detalle.',
-        icon: 'color-fill-outline',
-        color: '#d6a275',
-        available: false,
-    },
-    {
-        id: 'window-tints',
-        name: 'Tintado de cristales',
-        description: 'Transforma la apariencia de tus ventanas.',
-        icon: 'layers-outline',
-        color: '#80bcb8',
-        available: false,
-    },
-    {
-        id: 'decals',
-        name: 'Vinilos y diseños',
-        description: 'Haz que tu vehículo sea único.',
-        icon: 'sparkles-outline',
-        color: '#ec8989',
-        available: false,
-    },
-    {
-        id: 'lights',
-        name: 'Luces decorativas',
-        description: 'Ilumina tus aventuras con nuevos estilos.',
-        icon: 'bulb-outline',
-        color: '#e7d175',
-        available: false,
-    },
-    {
-        id: 'accessories',
-        name: 'Accesorios',
-        description: 'Completa el estilo de tu vehículo.',
-        icon: 'construct-outline',
-        color: '#a1c397',
-        available: false,
-    },
-];
 
 function CategoryCard({
     category,
 }: {
-    category: ShopCategory;
+    category: ShopCategoryDefinition;
 }) {
+    const available = hasAvailableItems(category.id);
+
     function handlePress() {
-        if (category.id === 'vehicles') {
-            router.push('/(tabs)/shop/vehicles');
-        }
+        router.push(categoryRoutes[category.id]);
     }
 
     return (
         <Pressable
             accessibilityRole="button"
-            accessibilityState={{
-                disabled: !category.available,
-            }}
-            disabled={!category.available}
+            accessibilityLabel={`${category.name}${available ? '' : ', próximamente'}`}
             onPress={handlePress}
             style={({ pressed }) => [
                 styles.card,
@@ -139,7 +74,7 @@ function CategoryCard({
                     {category.description}
                 </Text>
 
-                {!category.available && (
+                {!available && (
                     <Text style={styles.comingSoon}>
                         Próximamente
                     </Text>
@@ -147,17 +82,9 @@ function CategoryCard({
             </View>
 
             <Ionicons
-                name={
-                    category.available
-                        ? 'chevron-forward'
-                        : 'lock-closed-outline'
-                }
+                name="chevron-forward"
                 size={20}
-                color={
-                    category.available
-                        ? '#ffc774'
-                        : '#a99b8b'
-                }
+                color="#ffc774"
             />
         </Pressable>
     );
@@ -165,6 +92,10 @@ function CategoryCard({
 
 export default function ShopScreen() {
     const { balance, ready, error } = useEconomy();
+    const scrollY = useSharedValue(0);
+    const scrollHandler = useAnimatedScrollHandler((event) => {
+        scrollY.value = event.contentOffset.y;
+    });
 
     return (
         <View style={styles.page}>
@@ -186,10 +117,7 @@ export default function ShopScreen() {
                 style={styles.safe}
                 edges={['top', 'left', 'right']}
             >
-                <ScrollView
-                    contentContainerStyle={styles.content}
-                    showsVerticalScrollIndicator={false}
-                >
+                <ShopStickyHeader scrollY={scrollY}>
                     <View style={styles.header}>
                         <Text
                             accessibilityRole="header"
@@ -214,7 +142,15 @@ export default function ShopScreen() {
                             </Text>
                         </View>
                     </View>
+                </ShopStickyHeader>
 
+                <Animated.ScrollView
+                    style={styles.scroll}
+                    onScroll={scrollHandler}
+                    scrollEventThrottle={16}
+                    contentContainerStyle={styles.content}
+                    showsVerticalScrollIndicator={false}
+                >
                     <Text style={styles.subtitle}>
                         Personaliza tu aventura a tu manera.
                     </Text>
@@ -224,14 +160,14 @@ export default function ShopScreen() {
                     </Text>
 
                     <View style={styles.catalog}>
-                        {categories.map((category) => (
+                        {shopCategories.map((category) => (
                             <CategoryCard
                                 key={category.id}
                                 category={category}
                             />
                         ))}
                     </View>
-                </ScrollView>
+                </Animated.ScrollView>
             </SafeAreaView>
         </View>
     );
@@ -245,6 +181,9 @@ const styles = StyleSheet.create({
     safe: {
         flex: 1,
     },
+    scroll: {
+        flex: 1,
+    },
     scrim: {
         ...StyleSheet.absoluteFill,
         backgroundColor: 'rgba(17,13,10,0.70)',
@@ -252,7 +191,6 @@ const styles = StyleSheet.create({
     content: {
         flexGrow: 1,
         paddingHorizontal: 18,
-        paddingTop: 14,
         paddingBottom: 20,
         gap: 16,
     },
