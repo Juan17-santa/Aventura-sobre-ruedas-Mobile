@@ -1,4 +1,4 @@
-# 🏎️ Aventuras sobre ruedas | Mobile
+# 🏎️ Aventuras sobre ruedas | Mobile v1.1.0
 
 ![React Native](https://img.shields.io/badge/React_Native-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![Expo](https://img.shields.io/badge/Expo-000020?style=for-the-badge&logo=expo&logoColor=white)
@@ -14,11 +14,13 @@ El proyecto nace como una adaptación móvil de la experiencia web Aventuras sob
 
 ## ✨ Funcionalidades
 
-- **Garaje interactivo:** visualización de un vehículo deportivo en 3D dentro de un entorno industrial.
-- **Taller de personalización:** modificación de la apariencia del vehículo en tiempo real.
-- **Videojuego 3D:** recorrido infinito por un paisaje montañoso, con obstáculos, monedas y dificultad progresiva.
+- **Garaje multivehículo:** colección y equipamiento de tres vehículos con modelos 3D.
+- **Taller de personalización:** colores de carrocería, acabados de pintura y colores de rines, guardados individualmente por vehículo.
+- **Tienda:** adquisición de vehículos y artículos de personalización con las monedas obtenidas en las aventuras.
+- **Aventura infinita:** recorrido 3D con obstáculos, monedas y dificultad progresiva.
+- **Modo Historia:** campaña de seis capítulos con escenarios, objetivos y progreso persistente.
 - **Controles táctiles:** desplazamiento entre carriles mediante gestos horizontales.
-- **Récord personal:** almacenamiento local de la mejor distancia recorrida y las monedas obtenidas durante esa partida.
+- **Economía y progreso local:** saldo, artículos adquiridos, configuraciones de vehículos, progreso de Historia y récord global guardados en el dispositivo.
 - **Funcionamiento offline:** ejecución de la aplicación instalada en Android sin depender de una conexión a internet.
 
 ## 🛠️ Tecnologías utilizadas
@@ -35,7 +37,7 @@ El proyecto nace como una adaptación móvil de la experiencia web Aventuras sob
 | React Native Reanimated | Animaciones fluidas y transiciones. |
 | React Native Gesture Handler | Gestión de gestos y controles táctiles. |
 | Expo Audio | Reproducción de efectos de sonido. |
-| AsyncStorage | Persistencia local del récord personal. |
+| AsyncStorage | Persistencia local de la economía, vehículos, configuraciones, progreso y récord. |
 | EAS Build | Compilación y distribución de la aplicación Android. |
 
 ## 📂 Estructura del proyecto
@@ -47,7 +49,6 @@ El proyecto nace como una adaptación móvil de la experiencia web Aventuras sob
 - **`assets/`** — Modelos GLB, imágenes, sonidos y recursos gráficos.
 - **`plugins/`** — Plugins personalizados de configuración nativa.
 - **`.agents/`** — Skills utilizadas durante el desarrollo asistido por inteligencia artificial.
-- **`docs/`** — Documentación técnica y análisis de optimización.
 
 ## 🚀 Clonar y ejecutar el proyecto
 

@@ -3,7 +3,7 @@
     "name": "Aventuras sobre ruedas",
     "slug": "aventura-sobre-ruedas",
     "scheme": "aventurassobreruedas",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "icon": "./assets/images/branding/icon.png",
