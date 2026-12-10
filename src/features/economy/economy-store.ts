@@ -7,6 +7,7 @@ import {
     type EconomyState,
     type PurchaseResult,
     type ShopItemId,
+    type StoredShopItemId,
 } from './economy-types';
 
 const storageKey = 'aventuras.economy';
@@ -61,7 +62,7 @@ function decodeEconomy(raw: string | null): EconomyData {
     }
 
     const ownedItems = data.ownedItems.filter(
-        (item: unknown): item is ShopItemId =>
+        (item: unknown): item is StoredShopItemId =>
             typeof item === 'string' &&
             /^(vehicles|body-colors|paint-finishes|rims|rim-colors|window-tints|decals|lights|accessories):.+$/.test(item),
     );
@@ -145,6 +146,44 @@ export function useEconomy() {
 
 export function retryEconomy() {
     return hydrate();
+}
+
+export function ensureOwnedItems(itemIds: readonly ShopItemId[]): Promise<void> {
+    return enqueue(async () => {
+        await hydrate();
+
+        const ownedItems = new Set(snapshot.ownedItems);
+        const missingItems = [...new Set(itemIds)].filter((itemId) => !ownedItems.has(itemId));
+
+        if (missingItems.length === 0) {
+            return;
+        }
+
+        try {
+            await persist({
+                version: 1,
+                balance: snapshot.balance,
+                ownedItems: [...snapshot.ownedItems, ...missingItems],
+            });
+        } catch (cause) {
+            publish({
+                ...snapshot,
+                error: cause instanceof Error
+                    ? cause.message
+                    : 'No se pudo guardar la colección.',
+            });
+            throw cause;
+        }
+    });
+}
+
+export async function getEconomyData(): Promise<EconomyData> {
+    await hydrate();
+    return {
+        version: 1,
+        balance: snapshot.balance,
+        ownedItems: [...snapshot.ownedItems],
+    };
 }
 
 export function addCoins(amount: number): Promise<void> {

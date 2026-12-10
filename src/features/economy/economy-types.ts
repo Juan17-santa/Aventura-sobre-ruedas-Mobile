@@ -2,19 +2,24 @@ export type ShopCategory =
     | 'vehicles'
     | 'body-colors'
     | 'paint-finishes'
-    | 'rims'
-    | 'rim-colors'
-    | 'window-tints'
-    | 'decals'
-    | 'lights'
-    | 'accessories';
+    | 'rim-colors';
 
 export type ShopItemId = `${ShopCategory}:${string}`;
+
+// Kept only for decoding and preserving historical ownership records.
+export type RetiredShopItemId =
+    | `rims:${string}`
+    | `decals:${string}`
+    | `lights:${string}`
+    | `accessories:${string}`
+    | `window-tints:${string}`;
+
+export type StoredShopItemId = ShopItemId | RetiredShopItemId;
 
 export type EconomyData = {
     version: 1;
     balance: number;
-    ownedItems: ShopItemId[];
+    ownedItems: StoredShopItemId[];
 };
 
 export type EconomyState = EconomyData & {

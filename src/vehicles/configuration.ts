@@ -1,39 +1,31 @@
+import { getShopItemById } from '@/features/shop/catalog/shop-catalog';
+import type { ShopCategory, ShopItemId } from '@/features/economy/economy-types';
+
 import { defaultVehicleId, type VehicleId } from './vehicle-catalog';
 
-export const paints = [
-  { id: 'original', label: 'Original', color: '#a82d2c' },
-  { id: 'blue', label: 'Azul', color: '#3899ff' },
-  { id: 'green', label: 'Verde', color: '#3bbb89' },
-  { id: 'white', label: 'Blanco', color: '#e9edf3' },
-  { id: 'black', label: 'Negro', color: '#191d24' },
-] as const;
-
-export const rims = [
-  { id: 'original', label: 'Original', color: '#a3a3a3' },
-  { id: 'graphite', label: 'Grafito', color: '#39434c' },
-  { id: 'bronze', label: 'Bronce', color: '#b77c49' },
-  { id: 'silver', label: 'Plata', color: '#d8e4ee' },
-] as const;
-
-export type VehicleConfiguration = {
-  paint: (typeof paints)[number]['id'];
-  rims: (typeof rims)[number]['id'];
-};
-
-export type VehicleConfigurations = Record<
-  VehicleId,
-  VehicleConfiguration
+type CategoryItemId<Category extends ShopCategory> = Extract<
+  ShopItemId,
+  `${Category}:${string}`
 >;
 
+export type VehicleConfiguration = {
+  bodyColor: CategoryItemId<'body-colors'>;
+  paintFinish: CategoryItemId<'paint-finishes'>;
+  rimColor: CategoryItemId<'rim-colors'>;
+};
+
+export type VehicleConfigurations = Record<VehicleId, VehicleConfiguration>;
+
 export type GarageConfiguration = {
-  version: 3;
+  version: 4;
   equippedVehicleId: VehicleId;
   configurations: VehicleConfigurations;
 };
 
 export const originalConfiguration: VehicleConfiguration = {
-  paint: 'original',
-  rims: 'original',
+  bodyColor: 'body-colors:original',
+  paintFinish: 'paint-finishes:original',
+  rimColor: 'rim-colors:original',
 };
 
 export const originalVehicleConfigurations: VehicleConfigurations = {
@@ -43,81 +35,131 @@ export const originalVehicleConfigurations: VehicleConfigurations = {
 };
 
 export const originalGarageConfiguration: GarageConfiguration = {
-  version: 3,
+  version: 4,
   equippedVehicleId: defaultVehicleId,
   configurations: originalVehicleConfigurations,
 };
 
+const legacyPaints: Record<string, CategoryItemId<'body-colors'>> = {
+  original: 'body-colors:original',
+  blue: 'body-colors:electric-blue',
+  green: 'body-colors:emerald-green',
+  white: 'body-colors:pearl-white',
+  black: 'body-colors:obsidian-black',
+};
+
+const legacyRimColors: Record<string, CategoryItemId<'rim-colors'>> = {
+  original: 'rim-colors:original',
+  graphite: 'rim-colors:graphite',
+  bronze: 'rim-colors:bronze',
+  silver: 'rim-colors:silver',
+};
+
 function isVehicleId(value: unknown): value is VehicleId {
-  return (
-    value === 'sports' ||
-    value === 'explorer' ||
-    value === 'messenger'
-  );
+  return value === 'sports' || value === 'explorer' || value === 'messenger';
 }
 
-function decodeVehicleConfiguration(
-  data: unknown,
-): VehicleConfiguration {
-  if (!data || typeof data !== 'object') {
-    return { ...originalConfiguration };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+function decodeItemId<Category extends ShopCategory>(
+  category: Category,
+  value: unknown,
+  fallback: CategoryItemId<Category>,
+): CategoryItemId<Category> {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith(`${category}:`)
+  ) {
+    return fallback;
   }
 
-  const value = data as Record<string, unknown>;
+  const item = getShopItemById(value as ShopItemId);
+  return item?.category === category
+    ? item.id as CategoryItemId<Category>
+    : fallback;
+}
+
+function decodeVehicleConfiguration(data: unknown): VehicleConfiguration {
+  if (!isRecord(data)) return { ...originalConfiguration };
 
   return {
-    paint:
-      paints.find((option) => option.id === value.paint)?.id ??
-      'original',
-
-    rims:
-      rims.find((option) => option.id === value.rims)?.id ??
-      'original',
+    bodyColor: decodeItemId(
+      'body-colors',
+      data.bodyColor ?? legacyPaints[String(data.paint)],
+      originalConfiguration.bodyColor,
+    ),
+    paintFinish: decodeItemId(
+      'paint-finishes',
+      data.paintFinish,
+      originalConfiguration.paintFinish,
+    ),
+    rimColor: decodeItemId(
+      'rim-colors',
+      data.rimColor ?? legacyRimColors[String(data.rims)],
+      originalConfiguration.rimColor,
+    ),
   };
 }
 
-export function decodeGarageConfiguration(
-  raw: string | null,
-): GarageConfiguration {
+export function getLegacyConfigurationItems(raw: string | null): ShopItemId[] {
+  if (!raw) return [];
+
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!isRecord(value) || ![1, 2, 3].includes(Number(value.version))) return [];
+
+  const legacyConfigurations =
+    value.version === 1 || value.version === 2
+      ? [value.configuration]
+      : isRecord(value.configurations)
+        ? Object.values(value.configurations)
+        : [];
+  const items = new Set<ShopItemId>();
+
+  for (const configuration of legacyConfigurations) {
+    if (!isRecord(configuration)) continue;
+    const paint = legacyPaints[String(configuration.paint)];
+    const rims = legacyRimColors[String(configuration.rims)];
+    if (paint && paint !== 'body-colors:original') items.add(paint);
+    if (rims && rims !== 'rim-colors:original') items.add(rims);
+  }
+
+  return [...items];
+}
+
+export function decodeGarageConfiguration(raw: string | null): GarageConfiguration {
   if (!raw) return originalGarageConfiguration;
 
   const data: unknown = JSON.parse(raw);
+  if (!isRecord(data)) return originalGarageConfiguration;
+  const version = data.version;
 
-  if (!data || typeof data !== 'object') {
-    return originalGarageConfiguration;
-  }
-
-  const value = data as Record<string, unknown>;
-
-  // Migrar configuraciones anteriores del Deportivo.
-  if (value.version === 1 || value.version === 2) {
+  if (version === 1 || version === 2) {
     return {
-      version: 3,
+      version: 4,
       equippedVehicleId: defaultVehicleId,
       configurations: {
         ...originalVehicleConfigurations,
-        sports: decodeVehicleConfiguration(value.configuration),
+        sports: decodeVehicleConfiguration(data.configuration),
       },
     };
   }
 
-  if (value.version !== 3) {
-    return originalGarageConfiguration;
-  }
+  if (version !== 3 && version !== 4) return originalGarageConfiguration;
 
-  const configurations =
-    value.configurations &&
-      typeof value.configurations === 'object'
-      ? (value.configurations as Record<string, unknown>)
-      : {};
+  const configurations = isRecord(data.configurations) ? data.configurations : {};
 
   return {
-    version: 3,
-
-    equippedVehicleId: isVehicleId(value.equippedVehicleId)
-      ? value.equippedVehicleId
+    version: 4,
+    equippedVehicleId: isVehicleId(data.equippedVehicleId)
+      ? data.equippedVehicleId
       : defaultVehicleId,
-
     configurations: {
       sports: decodeVehicleConfiguration(configurations.sports),
       explorer: decodeVehicleConfiguration(configurations.explorer),
@@ -126,11 +168,7 @@ export function decodeGarageConfiguration(
   };
 }
 
-// Compatibilidad con el sistema anterior.
-export function decodeConfiguration(
-  raw: string | null,
-): VehicleConfiguration {
+export function decodeConfiguration(raw: string | null): VehicleConfiguration {
   const garage = decodeGarageConfiguration(raw);
-
   return garage.configurations[garage.equippedVehicleId];
 }

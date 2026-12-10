@@ -3,9 +3,10 @@ import { router, useNavigation, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 import { SymbolView } from 'expo-symbols';
+import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState, type ReactNode } from 'react';
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { Easing, FadeIn, useReducedMotion } from 'react-native-reanimated';
@@ -15,21 +16,33 @@ import { SceneBoundary } from '@/scenes/scene-boundary';
 import { GarageFraming, VehicleCanvas, VehicleInstance } from '@/scenes/vehicle-canvas.native';
 import { VehicleTransition } from '@/scenes/vehicle-transition.native';
 import { prepareVehicle, useVehicle, type Vehicle, vehicleStageLabels } from '@/scenes/vehicle-session.native';
-import { originalConfiguration, paints, rims, type VehicleConfiguration } from '@/vehicles/configuration';
+import { originalConfiguration, type VehicleConfiguration } from '@/vehicles/configuration';
 import { saveAndEquipVehicle, useVehicleConfiguration } from '@/vehicles/configuration-store';
 
 import {
   vehicleCatalog,
   type VehicleId,
 } from '@/vehicles/vehicle-catalog';
+import {
+  getShopItems,
+  isShopItemIdForCategory,
+  isShopItemOwned,
+} from '@/features/shop/catalog/shop-catalog';
+import type {
+  ShopCategory,
+  ShopItemId,
+  StoredShopItemId,
+} from '@/features/economy/economy-types';
 import { useEconomy } from '@/features/economy/economy-store';
 
 const backdrop: number = require('@/assets/images/industrial-garage.jpg');
 const initialYaw = -0.45;
 const categories = [
-  { key: 'paint', label: 'Pintura' },
-  { key: 'rims', label: 'Rines' },
+  { id: 'body-colors', label: 'Carrocería', configKey: 'bodyColor' },
+  { id: 'paint-finishes', label: 'Acabado', configKey: 'paintFinish' },
+  { id: 'rim-colors', label: 'Color de rines', configKey: 'rimColor' },
 ] as const;
+type WorkshopCategoryId = (typeof categories)[number]['id'];
 const panelsIn = FadeIn.duration(160).easing(Easing.bezier(0.23, 1, 0.32, 1));
 
 function goBack() {
@@ -55,29 +68,61 @@ function Control({
   );
 }
 
-function Swatches<T extends string>({
-  options, selected, onSelect,
+function ShopOptions({
+  category,
+  selected,
+  vehicleId,
+  ownedItems,
+  onSelect,
 }: {
-  options: ReadonlyArray<{ id: T; label: string; color: string }>;
-  selected: T;
-  onSelect: (id: T) => void;
+  category: ShopCategory;
+  selected?: ShopItemId;
+  vehicleId: VehicleId;
+  ownedItems: readonly StoredShopItemId[];
+  onSelect: (itemId: ShopItemId) => void;
 }) {
+  const options = getShopItems(category).filter(
+    (item) => !item.compatibleVehicleIds || item.compatibleVehicleIds.includes(vehicleId),
+  );
+
   return (
     <View style={styles.options}>
-      {options.map((option) => {
-        const active = option.id === selected;
+      {options.map((item) => {
+        const active = item.id === selected;
+        const owned = isShopItemOwned(item, ownedItems);
         return (
           <Pressable
-            key={option.id}
+            key={item.id}
             accessibilityRole="radio"
-            accessibilityState={{ checked: active }}
-            accessibilityLabel={option.label}
-            onPress={() => onSelect(option.id)}
-            style={({ pressed }) => [styles.swatch, active && styles.selected, pressed && styles.pressed]}>
-            <View style={[styles.chip, { backgroundColor: option.color }]}>
+            accessibilityState={{ checked: active, disabled: !owned }}
+            accessibilityLabel={`${item.name}, ${active ? 'seleccionado' : owned ? 'disponible' : `bloqueado, ${item.price} monedas`}`}
+            disabled={!owned}
+            onPress={() => onSelect(item.id)}
+            style={({ pressed }) => [
+              styles.swatch,
+              active && styles.selected,
+              !owned && styles.locked,
+              pressed && styles.pressed,
+            ]}>
+            <View style={styles.visual}>
+              {item.visual.type === 'swatch' ? (
+                <View style={[styles.chip, { backgroundColor: item.visual.color }]} />
+              ) : item.visual.type === 'icon' ? (
+                <Ionicons name={item.visual.name} size={24} color={item.visual.color} />
+              ) : null}
+              {!owned && (
+                <View style={styles.lockBadge}>
+                  <Ionicons name="lock-closed" size={10} color="#ffc774" />
+                </View>
+              )}
               {active && <View style={styles.check}><Text style={styles.checkText}>✓</Text></View>}
             </View>
-            <Text style={styles.swatchLabel}>{option.label}</Text>
+            <Text style={styles.swatchLabel} numberOfLines={2}>
+              {item.name}
+            </Text>
+            <Text style={styles.optionStatus} numberOfLines={1}>
+              {active ? 'Seleccionado' : owned ? 'En tu colección' : `${item.price} monedas`}
+            </Text>
           </Pressable>
         );
       })}
@@ -140,24 +185,37 @@ function WorkshopVehicle({ vehicle, configuration }: {
 function Workshop({
   saved,
   vehicleId,
+  ownedItems,
+  economyError,
 }: {
   saved: VehicleConfiguration;
   vehicleId: VehicleId;
+  ownedItems: readonly StoredShopItemId[];
+  economyError: string | null;
 }) {
   const navigation = useNavigation();
   const focused = useIsFocused();
 
   const definition = vehicleCatalog[vehicleId];
   const vehicle = useVehicle(focused, vehicleId);
-  const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const [category, setCategory] = useState<(typeof categories)[number]['key']>('paint');
+  const [category, setCategory] = useState<WorkshopCategoryId>('body-colors');
   const [draft, setDraft] = useState(saved);
   const [saving, setSaving] = useState(false);
   const savingLock = useRef(false);
   const [saveError, setSaveError] = useState(false);
   const [renderAttempt, setRenderAttempt] = useState(0);
-  const minViewportHeight = Math.max(215, Math.min(345, height * 0.38));
+  const activeCategory = categories.find((entry) => entry.id === category);
+
+  function chooseItem(itemId: ShopItemId) {
+    if (category === 'body-colors' && isShopItemIdForCategory(itemId, 'body-colors')) {
+      setDraft((value) => ({ ...value, bodyColor: itemId }));
+    } else if (category === 'paint-finishes' && isShopItemIdForCategory(itemId, 'paint-finishes')) {
+      setDraft((value) => ({ ...value, paintFinish: itemId }));
+    } else if (category === 'rim-colors' && isShopItemIdForCategory(itemId, 'rim-colors')) {
+      setDraft((value) => ({ ...value, rimColor: itemId }));
+    }
+  }
 
   async function save() {
     if (
@@ -184,7 +242,7 @@ function Workshop({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.content}>
       <View style={styles.header}>
         <Control label="Volver al garaje" disabled={saving} onPress={goBack}>
           <SymbolView name={{ ios: 'chevron.left', android: 'arrow_back' }} tintColor="#ffc774" size={19} accessible={false} />
@@ -194,7 +252,7 @@ function Workshop({
         </Text>
         <Control label="Restablecer" disabled={saving} onPress={() => setDraft(originalConfiguration)} />
       </View>
-      <View style={[styles.stage, { minHeight: minViewportHeight }]}>
+      <View style={styles.stage}>
         {!focused ? <VehicleTransition lowered /> : vehicle.status === 'ready' ? (
           <SceneBoundary key={renderAttempt} fallback={
             <View style={styles.error}>
@@ -226,71 +284,65 @@ function Workshop({
         )}
       </View>
       <View style={styles.panel}>
-        {vehicleId === 'sports' ? (
-          <>
-            <View style={styles.tabs}>
-              {categories.map((tab) => (
-                <Pressable
-                  key={tab.key}
-                  accessibilityRole="tab"
-                  accessibilityState={{
-                    selected: category === tab.key,
-                  }}
-                  onPress={() => setCategory(tab.key)}
-                  style={({ pressed }) => [
-                    styles.tab,
-                    category === tab.key && styles.selected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.tabLabel,
-                      category === tab.key && styles.activeLabel,
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Animated.View
-              key={category}
-              entering={reducedMotion ? undefined : panelsIn}
-              style={styles.panelBody}
+        <View
+          style={styles.tabs}
+          accessibilityRole="tablist"
+        >
+          {categories.map((tab) => (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{
+                selected: category === tab.id,
+              }}
+              onPress={() => setCategory(tab.id)}
+              style={({ pressed }) => [
+                styles.tab,
+                category === tab.id && styles.selected,
+                pressed && styles.pressed,
+              ]}
             >
-              {category === 'paint' && (
-                <Swatches
-                  options={paints}
-                  selected={draft.paint}
-                  onSelect={(paint) =>
-                    setDraft((value) => ({ ...value, paint }))
-                  }
-                />
-              )}
+              <Text
+                style={[
+                  styles.tabLabel,
+                  category === tab.id && styles.activeLabel,
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
 
-              {category === 'rims' && (
-                <Swatches
-                  options={rims}
-                  selected={draft.rims}
-                  onSelect={(rims) =>
-                    setDraft((value) => ({ ...value, rims }))
-                  }
-                />
-              )}
-            </Animated.View>
-          </>
-        ) : (
-          <Text style={styles.label}>
-            La personalización de este vehículo estará
-            disponible próximamente.
-          </Text>
-        )}
+        <ScrollView
+          style={styles.categoryScroll}
+          contentContainerStyle={styles.panelBody}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+        >
+          <Animated.View
+            key={category}
+            entering={reducedMotion ? undefined : panelsIn}
+          >
+            {activeCategory && (
+              <ShopOptions
+                category={category}
+                selected={draft[activeCategory.configKey]}
+                vehicleId={vehicleId}
+                ownedItems={ownedItems}
+                onSelect={chooseItem}
+              />
+            )}
+          </Animated.View>
+        </ScrollView>
+
+        <Text style={styles.helper}>
+          Los artículos bloqueados se adquieren en la Tienda.
+        </Text>
 
         {saveError && (
           <Text accessibilityRole="alert" style={styles.label}>
-            No se pudo guardar. Puedes volver a intentarlo.
+            {economyError ?? 'No se pudo guardar. Comprueba los artículos seleccionados e inténtalo de nuevo.'}
           </Text>
         )}
 
@@ -298,9 +350,7 @@ function Workshop({
           label={
             saving
               ? 'Guardando…'
-              : vehicleId === 'sports'
-                ? 'Guardar y equipar'
-                : 'Equipar vehículo'
+              : 'Guardar y equipar'
           }
           primary
           disabled={saving || vehicle.status !== 'ready'}
@@ -309,7 +359,7 @@ function Workshop({
           }}
         />
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -375,6 +425,8 @@ export default function WorkshopScreen() {
             key={vehicleId}
             vehicleId={vehicleId}
             saved={state.configurations[vehicleId]}
+            ownedItems={economy.ownedItems}
+            economyError={economy.error}
           />
         ) : (
           <View style={styles.error}>
@@ -398,30 +450,36 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#171310' },
   safe: { flex: 1 },
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(17,13,10,0.35)' },
-  content: { flexGrow: 1, paddingTop: 8, paddingBottom: 14 },
+  content: { flex: 1, paddingTop: 8, paddingBottom: 14 },
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginHorizontal: 16 },
   title: { flexShrink: 1, fontSize: 34, fontWeight: '900', color: '#fff4de', textShadowColor: '#100a07', textShadowRadius: 8, textShadowOffset: { width: 0, height: 2 } },
-  stage: { flexGrow: 1, justifyContent: 'center' },
-  viewport: { flexGrow: 1, width: '100%', maxWidth: 600, alignSelf: 'center' },
+  stage: { flex: 1.15, minHeight: 0, justifyContent: 'center' },
+  viewport: { flex: 1, minHeight: 0, width: '100%', maxWidth: 600, alignSelf: 'center' },
   control: { minWidth: 48, minHeight: 48, paddingHorizontal: 12, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#78614b', borderRadius: 8, backgroundColor: '#211b16' },
   primary: { minHeight: 54, backgroundColor: '#ffc774', borderColor: '#ffda9d' },
   pressed: { opacity: 0.78 },
   disabled: { opacity: 0.55 },
   label: { color: '#fff4de', fontSize: 15, fontWeight: '700', textAlign: 'center' },
   primaryLabel: { color: '#20140b', fontSize: 17, fontWeight: '900' },
-  panel: { gap: 10, marginHorizontal: 14, padding: 12, borderWidth: 1, borderColor: '#78614b', borderRadius: 12, backgroundColor: '#211913' },
-  tabs: { flexDirection: 'row', gap: 6 },
-  tab: { flex: 1, minHeight: 48, justifyContent: 'center', padding: 5, borderRadius: 8, borderColor: '#604b39', borderWidth: 1, backgroundColor: '#32251c' },
-  tabLabel: { color: '#f1dbc0', textAlign: 'center', fontWeight: '700', fontSize: 14 },
+  panel: { flex: 1, minHeight: 0, gap: 6, marginHorizontal: 14, padding: 12, borderWidth: 1, borderColor: '#78614b', borderRadius: 12, backgroundColor: '#211913' },
+  tabs: { width: '100%', height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 2 },
+  tab: { flex: 1, minWidth: 0, height: 40, minHeight: 40, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, paddingVertical: 2, borderRadius: 8, borderColor: '#604b39', borderWidth: 1, backgroundColor: '#32251c' },
+  tabLabel: { color: '#f1dbc0', textAlign: 'center', fontWeight: '700', fontSize: 12, lineHeight: 14 },
   activeLabel: { color: '#ffc774', fontWeight: '900' },
-  panelBody: { minHeight: 76 },
+  categoryScroll: { flex: 1, minHeight: 0 },
+  panelBody: { flexGrow: 1, paddingBottom: 4 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  swatch: { flexGrow: 1, flexBasis: 49, minHeight: 62, paddingVertical: 6, paddingHorizontal: 4, gap: 4, alignItems: 'center', borderRadius: 7, borderColor: '#604b39', borderWidth: 1, backgroundColor: '#32251c' },
+  swatch: { flexGrow: 0, flexShrink: 0, flexBasis: '23%', minHeight: 72, paddingVertical: 3, paddingHorizontal: 2, gap: 2, alignItems: 'center', borderRadius: 7, borderColor: '#604b39', borderWidth: 1, backgroundColor: '#32251c' },
+  locked: { opacity: 0.6 },
   selected: { borderColor: '#ffc774', backgroundColor: '#493322' },
-  chip: { borderRadius: 15, width: 29, height: 29, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#fff4de55' },
-  check: { borderRadius: 9, backgroundColor: '#211b16', width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
+  visual: { position: 'relative', width: 26, height: 26, justifyContent: 'center', alignItems: 'center' },
+  chip: { borderRadius: 12, width: 24, height: 24, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#fff4de55' },
+  lockBadge: { position: 'absolute', top: -3, right: -5, width: 16, height: 16, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#ffc774', backgroundColor: '#211b16' },
+  check: { position: 'absolute', right: -4, bottom: -3, borderRadius: 9, backgroundColor: '#211b16', width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
   checkText: { color: '#fff4de', fontSize: 12, fontWeight: '900' },
-  swatchLabel: { color: '#fff4de', fontSize: 12, fontWeight: '700', textAlign: 'center' },
-  sceneLoading: { flexGrow: 1, padding: 16, justifyContent: 'center', alignItems: 'center', gap: 8 },
+  swatchLabel: { color: '#fff4de', fontSize: 11, lineHeight: 13, fontWeight: '700', textAlign: 'center' },
+  optionStatus: { color: '#cbb49b', fontSize: 9, lineHeight: 10, fontWeight: '600', textAlign: 'center' },
+  helper: { color: '#dbc9b4', fontSize: 12, lineHeight: 14, fontWeight: '600', textAlign: 'center' },
+  sceneLoading: { flex: 1, padding: 16, justifyContent: 'center', alignItems: 'center', gap: 8 },
   error: { padding: 24, alignItems: 'center', gap: 12 },
 });
