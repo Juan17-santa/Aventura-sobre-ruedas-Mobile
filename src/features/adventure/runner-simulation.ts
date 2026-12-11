@@ -1,17 +1,18 @@
 import {
-  lanes,
+  infiniteDifficulty,
   obstacleSizes,
-  patternAt,
   runner,
   speedAt,
   type Lane,
+  type ObstacleKind,
   type RunnerDifficultyProfile,
 } from './runner-config';
+import { RoadGenerator, rowBounds } from './road-generator';
 
-export const obstaclePoolSize = 24;
+export const obstaclePoolSize = 48;
 export const coinPoolSize = 48;
 type Item = { x: number; distance: number; active: boolean };
-type Obstacle = Item & { kind: 0 | 1 | 2 };
+type Obstacle = Item & { kind: ObstacleKind };
 export type RunnerMode =
   | { kind: 'infinite' }
   | {
@@ -20,8 +21,6 @@ export type RunnerMode =
       requiredCoins: number;
       difficulty: RunnerDifficultyProfile;
     };
-
-const clearance = runner.carLength + Math.max(...obstacleSizes.map(({ length }) => length));
 
 function take<T extends Item>(pool: T[], lane: Lane, distance: number) {
   const item = pool.find((slot) => !slot.active);
@@ -35,7 +34,7 @@ function take<T extends Item>(pool: T[], lane: Lane, distance: number) {
 
 export class RunnerSimulation {
   readonly obstacles: Obstacle[] = Array.from({ length: obstaclePoolSize }, () => ({
-    active: false, x: 0, distance: 0, kind: 0,
+    active: false, x: 0, distance: 0, kind: 'crate',
   }));
   readonly coins: Item[] = Array.from({ length: coinPoolSize }, () => ({
     active: false, x: 0, distance: 0,
@@ -51,30 +50,31 @@ export class RunnerSimulation {
   private laneStart = 0;
   private laneElapsed: number = runner.laneSeconds;
   private laneDuration: number = runner.laneSeconds;
-  private nextRow: number = runner.firstObstacle;
-  private openLane: Lane = 0;
-  private row = 0;
+  readonly difficulty: RunnerDifficultyProfile;
+  private road!: RoadGenerator;
+  private roadComplete = false;
   private accumulator = 0;
 
   constructor(
     private readonly random = Math.random,
     readonly mode: RunnerMode = { kind: 'infinite' },
   ) {
+    this.difficulty = mode.kind === 'story' ? mode.difficulty : infiniteDifficulty;
     this.reset();
   }
 
   reset() {
-    this.distance = this.collected = this.x = this.steering = this.accumulator = this.row = 0;
-    this.lane = this.openLane = 0;
+    this.distance = this.collected = this.x = this.steering = this.accumulator = 0;
+    this.lane = 0;
     this.laneStart = 0;
     this.laneElapsed = this.laneDuration = runner.laneSeconds;
     this.crashed = false;
     this.finished = false;
     this.outcome = null;
-    this.nextRow = runner.firstObstacle;
+    this.roadComplete = false;
+    this.road = new RoadGenerator(this.difficulty, this.random, this.mode.kind === 'story');
     for (const item of this.obstacles) item.active = false;
     for (const item of this.coins) item.active = false;
-    this.coinTrail(0, runner.firstCoins, 5);
     this.fillRoad();
   }
 
@@ -95,35 +95,24 @@ export class RunnerSimulation {
     }
   }
 
-  private coinTrail(lane: Lane, distance: number, count: number) {
-    for (let index = 0; index < count; index++) take(this.coins, lane, distance + index * 3.4);
-  }
-
   private fillRoad() {
-    while (this.nextRow - this.distance <= runner.spawnAhead) {
-      const distance = this.nextRow;
-      const difficulty = this.mode.kind === 'story' ? this.mode.difficulty : undefined;
-      const pattern = patternAt(distance, difficulty);
-      const previous = this.openLane;
-      if (this.random() < pattern.shift) {
-        const offset = this.random() < 0.5 ? -1 : 1;
-        this.openLane = ((previous + offset + 4) % 3 - 1) as Lane;
+    if (this.roadComplete) return;
+    while (true) {
+      const row = this.road.peek();
+      if (row.distance - this.distance > runner.spawnAhead) return;
+      if (this.mode.kind === 'story' && rowBounds(row).end > this.mode.targetDistance) {
+        this.roadComplete = true;
+        return;
       }
-      const blocked = lanes.filter((lane) => lane !== this.openLane);
-      const double = this.random() < pattern.double;
-      const single = this.random() < 0.5 ? 0 : 1;
-      for (let index = 0; index < blocked.length; index++) {
-        if (!double && index !== single) continue;
-        const obstacle = take(this.obstacles, blocked[index], distance);
-        if (obstacle) obstacle.kind = ((this.row + index + Math.floor(this.random() * 3)) % 3) as Obstacle['kind'];
+      for (const { lane, distance, kind } of row.obstacles) {
+        const obstacle = take(this.obstacles, lane, distance);
+        if (!obstacle) throw new Error('Se agotó la reserva de obstáculos.');
+        obstacle.kind = kind;
       }
-      this.coinTrail(this.openLane, distance - 6.8, 3 + (this.row % 3));
-      // Bound the speed over the safety window, even while crossing a speed threshold.
-      const crossingTime = 2 * runner.laneSeconds + pattern.reaction;
-      const safetyHorizon = distance + clearance + runner.maxSpeed * crossingTime;
-      const safeGap = clearance + speedAt(safetyHorizon, difficulty) * crossingTime;
-      this.nextRow += Math.max(safeGap, pattern.gap) + this.random() * pattern.jitter;
-      this.row++;
+      for (const { lane, distance } of row.coins) {
+        if (!take(this.coins, lane, distance)) throw new Error('Se agotó la reserva de monedas.');
+      }
+      this.road.take();
     }
   }
 
@@ -137,8 +126,7 @@ export class RunnerSimulation {
     this.x = this.laneStart + (target - this.laneStart) * eased;
     const nominalMove = runner.laneWidth * runner.step / runner.laneSeconds;
     this.steering += ((this.x - oldX) / nominalMove - this.steering) * 0.13;
-    const difficulty = this.mode.kind === 'story' ? this.mode.difficulty : undefined;
-    const nextDistance = oldDistance + speedAt(oldDistance, difficulty) * runner.step;
+    const nextDistance = oldDistance + speedAt(oldDistance, this.difficulty) * runner.step;
     this.distance = this.mode.kind === 'story'
       ? Math.min(this.mode.targetDistance, nextDistance)
       : nextDistance;
@@ -154,7 +142,7 @@ export class RunnerSimulation {
 
     for (const coin of this.coins) {
       if (!coin.active) continue;
-      if (this.contact(coin, oldX, oldDistance, 1.04, 1.7) < hit) {
+      if (this.contact(coin, oldX, oldDistance, runner.coinReachX, runner.coinReachZ) < hit) {
         this.collected++;
         coin.active = false;
       } else if (this.distance - coin.distance > runner.recycleBehind) {
@@ -180,6 +168,7 @@ export class RunnerSimulation {
   }
 
   private contact(item: Item, oldX: number, oldDistance: number, halfWidth: number, halfLength: number) {
+    if (item.distance + halfLength < oldDistance || item.distance - halfLength > this.distance) return 2;
     const travel = this.distance - oldDistance;
     let entry = Math.max(0, (item.distance - halfLength - oldDistance) / travel);
     let exit = Math.min(1, (item.distance + halfLength - oldDistance) / travel);

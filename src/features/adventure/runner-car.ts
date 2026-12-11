@@ -4,7 +4,7 @@ import type { Vehicle } from '@/scenes/vehicle-session.native';
 import { createVehicleAppearance } from '@/vehicles/vehicle-appearance';
 import type { VehicleId } from '@/vehicles/vehicle-catalog';
 
-import { runner } from './runner-config';
+import { runnerCarScale } from './runner-config';
 
 const wheelParts: Record<VehicleId, { names: string[]; front: boolean }[]> = {
   sports: [
@@ -33,7 +33,7 @@ export function createRunnerCar(vehicle: Vehicle) {
   const heading = new Group();
   const body = new Group();
   const size = vehicle.box.getSize(new Vector3());
-  const scale = Math.min(runner.carLength / size.z, runner.carWidth / size.x);
+  const scale = runnerCarScale(size.x, size.z);
   centering.position.set(-vehicle.bounds.center.x, -vehicle.box.min.y, -vehicle.bounds.center.z);
   centering.add(appearance.instance);
   heading.rotation.y = Math.PI;

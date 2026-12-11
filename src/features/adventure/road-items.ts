@@ -1,9 +1,11 @@
 import {
-  BoxGeometry, CylinderGeometry, Group, Mesh, MeshLambertMaterial, MeshStandardMaterial,
+  Box3, BoxGeometry, CylinderGeometry, Group, Mesh, MeshLambertMaterial, MeshStandardMaterial, Vector3,
   TorusGeometry, type BufferGeometry, type Material,
 } from 'three';
 
 import type { RunnerSimulation } from './runner-simulation';
+import { createObstacleThemes } from './obstacle-themes';
+import { obstacleSizes, runner, type ObstacleKind } from './runner-config';
 
 export function createRoadItems(sim: RunnerSimulation) {
   const root = new Group();
@@ -29,8 +31,9 @@ export function createRoadItems(sim: RunnerSimulation) {
     return mesh;
   }
 
-  const obstacles = sim.obstacles.map(() => {
-    const group = new Group();
+  const templates = new Map<ObstacleKind, Group>();
+  const themes = sim.mode.kind === 'story' ? createObstacleThemes() : undefined;
+  {
     const crate = new Group();
     part(crate, box, wood, 0, 0.58, 0, 1.24, 1.15, 1.16);
     for (const x of [-0.53, 0.53]) part(crate, box, brace, x, 0.59, 0.59, 0.12, 1.14, 0.045);
@@ -52,9 +55,34 @@ export function createRoadItems(sim: RunnerSimulation) {
       part(barrier, box, foot, x, 0.28, 0, 0.13, 0.54, 0.15);
       part(barrier, box, foot, x, 0.068, 0, 0.34, 0.13, 0.78);
     }
-    group.add(crate, marker, barrier);
+    templates.set('crate', crate);
+    templates.set('cone', marker);
+    templates.set('barrier', barrier);
+  }
+
+  for (const kind of new Set(sim.difficulty.kinds)) {
+    if (kind === 'crate' || kind === 'cone' || kind === 'barrier') continue;
+    const template = new Group();
+    themes?.build(kind, template, part);
+    const bounds = new Box3().setFromObject(template, true);
+    const size = bounds.getSize(new Vector3());
+    const center = bounds.getCenter(new Vector3());
+    const dimensions = obstacleSizes[kind];
+    template.scale.set(dimensions.width / size.x, 1, dimensions.length / size.z);
+    for (const child of template.children) {
+      child.position.x -= center.x;
+      child.position.y -= bounds.min.y;
+      child.position.z -= center.z;
+    }
+    templates.set(kind, template);
+  }
+
+  const maxParts = Math.max(...[...templates.values()].map((template) => template.children.length));
+  const obstacles = sim.obstacles.map(() => {
+    const group = new Group();
+    const meshes = Array.from({ length: maxParts }, () => part(group, box, foot, 0, 0, 0));
     root.add(group);
-    return group;
+    return { group, meshes, kind: undefined as ObstacleKind | undefined };
   });
 
   const coins = sim.coins.map(() => {
@@ -73,24 +101,39 @@ export function createRoadItems(sim: RunnerSimulation) {
     update(reducedMotion: boolean, show: boolean) {
       for (let i = 0; i < obstacles.length; i++) {
         const item = sim.obstacles[i];
-        const object = obstacles[i];
+        const slot = obstacles[i];
+        const object = slot.group;
         const z = sim.distance - item.distance;
-        object.visible = show && item.active && z > -146 && z < 6;
+        object.visible = show && item.active && z > -runner.obstacleVisibleAhead && z < 6;
         if (!object.visible) continue;
         object.position.set(item.x, 0, z);
-        for (let kind = 0; kind < object.children.length; kind++) object.children[kind].visible = item.kind === kind;
+        if (slot.kind === item.kind) continue;
+        const template = templates.get(item.kind)!;
+        object.scale.copy(template.scale);
+        for (const [index, mesh] of slot.meshes.entries()) {
+          const source = template.children[index] as Mesh<BufferGeometry, Material> | undefined;
+          mesh.visible = source !== undefined;
+          if (!source) continue;
+          mesh.geometry = source.geometry;
+          mesh.material = source.material;
+          mesh.position.copy(source.position);
+          mesh.quaternion.copy(source.quaternion);
+          mesh.scale.copy(source.scale);
+        }
+        slot.kind = item.kind;
       }
       for (let i = 0; i < coins.length; i++) {
         const item = sim.coins[i];
         const object = coins[i];
         const z = sim.distance - item.distance;
-        object.visible = show && item.active && z > -112 && z < 6;
+        object.visible = show && item.active && z > -runner.coinVisibleAhead && z < 6;
         if (!object.visible) continue;
         object.position.set(item.x, 0.83, z);
         object.rotation.y = reducedMotion ? 0.3 : (sim.distance * 0.12 + i * 0.35) % (2 * Math.PI);
       }
     },
     dispose() {
+      themes?.dispose();
       for (const geometry of [box, cone, band, coinShape, rim]) geometry.dispose();
       for (const material of [wood, brace, orange, white, foot, gold, highlight]) material.dispose();
     },

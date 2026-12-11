@@ -1,7 +1,7 @@
 import {
   BackSide, Box3, BoxGeometry, BufferGeometry, CircleGeometry, Color, ConeGeometry, CylinderGeometry,
   DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, Object3D, ShaderMaterial, SphereGeometry,
+  MeshBasicMaterial, MeshLambertMaterial, Object3D, PlaneGeometry, ShaderMaterial, SphereGeometry,
   type Material,
 } from 'three';
 
@@ -11,6 +11,9 @@ import type { SceneryProfile } from './scenery-profiles';
 const length = runner.segmentLength;
 const count = 8;
 const period = length * count;
+export const roadWrapBehind = length;
+const dashPeriod = 4;
+const dashCount = length / dashPeriod;
 const shoulderWidth = 12;
 const decorationEdge = Math.max(shoulderWidth, runner.roadWidth) / 2 + 0.35;
 const modular = (value: number, span: number) => ((value % span) + span) % span;
@@ -37,6 +40,7 @@ export function createValley(scenery?: SceneryProfile) {
   const addGeometry = <T extends BufferGeometry>(geometry: T) => { geometries.push(geometry); return geometry; };
   const addMaterial = <T extends Material>(material: T) => { materials.push(material); return material; };
   const box = addGeometry(new BoxGeometry());
+  const roadTop = addGeometry(new PlaneGeometry().rotateX(-Math.PI / 2));
   const rock = addGeometry(new IcosahedronGeometry(1, 1));
   const pine = addGeometry(new ConeGeometry(1, 1, 7));
   const trunk = addGeometry(new CylinderGeometry(0.7, 1, 1, 5));
@@ -90,7 +94,7 @@ export function createValley(scenery?: SceneryProfile) {
       skyTop: { value: new Color(scenery.skyTop) },
       skyHorizon: { value: new Color(scenery.skyHorizon) },
       sunTint: { value: new Color(scenery.sunColor) },
-    } : undefined,
+    } : {},
     vertexShader: `
       varying vec3 skyDirection;
       void main() {
@@ -201,14 +205,14 @@ export function createValley(scenery?: SceneryProfile) {
     root.add(group);
     surface(group, terrainSection(index), terrain, 0, 0, 0);
     surface(group, box, shoulder, 0, -0.061, -length / 2, shoulderWidth, 0.10, length);
-    surface(group, box, asphalt, 0, -0.026, -length / 2, runner.roadWidth, 0.052, length);
-    instances(group, box, stripe, 18, (i) => {
+    surface(group, roadTop, asphalt, 0, 0, -length / 2, runner.roadWidth, 1, length);
+    instances(group, box, stripe, 2 + 2 * dashCount, (i) => {
       if (i < 2) {
         dummy.position.set(i ? -5.08 : 5.08, 0.009, -length / 2);
         dummy.scale.set(0.13, 0.012, length);
       } else {
-        dummy.position.set(i % 2 ? -1.65 : 1.65, 0.009, -3 - Math.floor((i - 2) / 2) * 6);
-        dummy.scale.set(0.11, 0.012, 2.6);
+        dummy.position.set(i % 2 ? -1.65 : 1.65, 0.009, -(Math.floor((i - 2) / 2) + 0.5) * dashPeriod);
+        dummy.scale.set(0.11, 0.012, 1.75);
       }
       return undefined;
     });
@@ -388,9 +392,9 @@ export function createValley(scenery?: SceneryProfile) {
     root,
     update(distance: number, reducedMotion: boolean) {
       for (let i = 0; i < sections.length; i++) {
-        sections[i].position.z = length + 12 - modular(i * length - distance, period);
+        // At the jump, even the forward edge of the departing strip is behind the chase camera.
+        sections[i].position.z = length + roadWrapBehind - modular(i * length - distance, period);
       }
-      // The first strip covers the space behind the camera while its content wraps.
       for (const { streak, top, span, offset } of falls) {
         streak.position.y = top - modular(offset + (reducedMotion ? 0 : distance * 0.017), 1) * span;
       }
